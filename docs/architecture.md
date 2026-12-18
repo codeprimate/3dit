@@ -1,0 +1,129 @@
+# How 3dit works
+
+3dit turns one still image into a 3D scene, then shows that scene two ways: a page you can look around in, or a looping video in which the camera swings side to side around the subject. It is a command-line tool for one Apple Silicon Mac. Everything runs locally; the only network call is the one-time model download.
+
+```
+$ 3dit fairy.png dog.png -f mp4
+✓ fairy.png  fairy.mp4  527 KB  20.5s  new scene · 50 mm (default)
+✓ dog.png    dog.mp4    1.2 MB   6.1s  scene reused
+
+2 written · 26.6s
+```
+
+## The pipeline
+
+Every input becomes a scene, and every scene becomes one output. The scene is saved as `photo.ply` beside the output, so the expensive step runs once per image.
+
+```mermaid
+flowchart TD
+    A["photo.png<br/>PNG, WebP, JPEG, HEIC"] --> B["Decode<br/>upright 8-bit RGB, focal length"]
+    B --> C{"photo.ply with<br/>a matching key?"}
+    C -- yes --> E["Load the scene"]
+    C -- no --> D["SHARP predicts the scene<br/>and saves photo.ply"]
+    D --> E
+    P0["photo.ply as input"] --> E
+    E -- html --> P["Compress to SPZ, inline<br/>the viewer and the original"]
+    P --> Q[("photo.html")]
+    E -- mp4, webm --> F["Plan the swing<br/>and the side crop"]
+    F --> G["Render 180 frames<br/>metalsplat on the GPU"]
+    G --> H["ffmpeg encodes<br/>H.264 or VP9"]
+    H --> I[("photo.mp4 / .webm")]
+```
+
+## The scene
+
+A scene is a cloud of 3D Gaussians: about 1.18 million soft, colored, semi-transparent ellipsoids, each with a position in meters, a size, an orientation and an opacity. Renderers sort them by depth and blend them front to back. The result handles hair, foliage and soft edges well, which suits the AI art most inputs are.
+
+Apple's SHARP predicts the scene in one forward pass, on the GPU, from the image and its focal length. The focal length comes from `--focal`, then EXIF, else 50 mm; AI art has no EXIF. SHARP places the Gaussians in the original camera's frame, so the source view is the starting point for both outputs.
+
+Reuse rests on a key. 3dit hashes the image bytes, the focal length, the model version and its file-format version, and writes the hash as a comment in the `.ply` header. On the next run it reads only the header. A matching key means the scene is loaded instead of predicted. A different key means the scene is predicted again and replaced. A `.ply` without 3dit's key is never overwritten without `--force`.
+
+## The video
+
+The camera swings side to side around the subject at a fixed distance: yaw = θ · cos 2πt, with θ = `--angle` (default 6°) and no vertical motion. The subject stays centered and the same size while its perspective turns.
+
+- **Pivot.** The subject sits at the depth of the nearest 10% of the scene: the face in a portrait. The camera orbits that point and always looks at it.
+- **Seamless loop.** Frame k of N samples t = k/N, so the last frame is never the first pose. A 6-second loop at 30 fps is 180 frames.
+- **Side crop.** As the eye moves sideways, the image's edges come into view, and SHARP stretches its edge Gaussians, so they would smear. 3dit crops the sides just enough to hide them, computed from the motion, and keeps the full height. Nothing is zoomed, so every pixel is rendered at the source's scale.
+
+The crop is closed-form. With the eye r = d_pivot · sin θ off-axis, a point at depth d slides about f · r · |1/d − 1/d_pivot| pixels. The worst case is the nearest or the farthest depth, taken as the 0.1% and 99.9% quantiles to ignore outliers:
+
+```latex
+w_{\text{out}} = W - 2\,\Delta,\qquad h_{\text{out}} = H - 4\text{ px},\qquad \Delta = f\,r\,\max_{d}\left|\frac{1}{d} - \frac{1}{d_{\text{pivot}}}\right| + 2\text{ px}
+```
+
+A deep background costs width: a forest path 35 m away keeps about half the width at 6°. The crop stops at half the width and warns that the edges may smear; `--angle 4` roughly halves the crop.
+
+metalsplat renders each frame on the GPU. Colors are converted from linear to sRGB and checked for NaN. The frames stream into ffmpeg through a pipe and never touch the disk. The output is H.264 (`mp4`, CRF 19) or VP9 (`webm`, CRF 32), with BT.709 color tags and no audio.
+
+## The page
+
+The page is one HTML file that holds everything as text, so it opens from Finder with no server and no network:
+
+- **The scene** as base64 SPZ, a compact splat format. Positions become 24-bit fixed point and rotations 4 bytes, so the 66 MB `.ply` shrinks to about 12.5 MB. 3dit's encoder is tested against Spark's own: the header and positions match byte for byte.
+- **The viewer:** three.js and [Spark](https://sparkjs.dev), a Gaussian splat renderer for WebGL, vendored and inlined as data: URLs in the page's import map.
+- **The original photo** as a JPEG under 2 megapixels, re-encoded without EXIF or GPS, for the `3D | Original` switch.
+
+The viewer starts at the source camera: the scene's own field of view, fitted so the whole photo frame shows in any window shape. SHARP's frame is OpenCV's (y down, z forward); a 180° turn about x puts it in three.js's (y up, looking down −z). Orbit controls turn around the subject's depth within ±20° sideways and ±10° vertically, and zoom between 0.6× and 1.5× its distance. One photo shows only the subject's front, so wider turns would show holes.
+
+## How the code is built
+
+3dit is one synchronous Python process: a loop over the inputs, one Job each. Everything that decides (output paths, collisions, focal length, the plan, the crop, the poses) is pure code that needs no GPU. Three thin adapters touch hardware: the SHARP predictor, the metalsplat renderer and the ffmpeg encoder.
+
+```mermaid
+flowchart LR
+    CLI["cli.py<br/>Job loop"] --> PURE["paths · imaging · plan<br/>scene · page · spz<br/>pure or disk only"]
+    CLI --> ADAPT["predict · render · encode<br/>GPU and ffmpeg"]
+    CLI --> OUT["progress.py<br/>rows on stderr"]
+```
+
+- **Fakes at the seams.** The CLI takes the predictor and renderer as factories. Its tests pass a fake predictor that returns a small synthetic scene and a fake renderer that returns gradient frames; real ffmpeg still runs. A few GPU tests run the real models.
+- **Light by default.** Only the adapters import torch, SHARP and metalsplat, and the CLI loads them when a Job needs them. `--help`, usage errors, `doctor` and `models` answer at once.
+- **One way to write.** Every output, the scene and the model download are written to a hidden `.part` file and renamed into place on success. A failure, Ctrl-C, `kill` or a closed terminal removes it. A run leaves image data only in the files it was asked for.
+- **A model you can trust.** The checkpoint downloads once to `~/.cache/3dit/models`, then must match a pinned SHA-256 and load strictly into SHARP's network before it replaces anything.
+
+[development.md](development.md) maps each module.
+
+## Technologies
+
+| Component | Version | Role |
+| --- | --- | --- |
+| [Apple SHARP](https://github.com/apple/ml-sharp) | commit `aed6527` | One image to 3D Gaussians, with metric depth |
+| [metalsplat](https://github.com/tchauffi/metalsplat) | v0.3.0 | Gaussian rasterizer on Metal; SHARP's own renderer needs CUDA |
+| PyTorch | 2.16 | Tensors on the Apple GPU (MPS), under both of the above |
+| ffmpeg | Homebrew, or the bundled imageio-ffmpeg | H.264 and VP9 encoding |
+| [Spark](https://sparkjs.dev) + three.js | 2.4.0, 0.187.0 | Gaussian splats in the browser; reads SPZ |
+| Pillow + pillow-heif | via SHARP | Decoding, EXIF, HEIC |
+| uv, ruff, pytest | dev tools | Python 3.13 and installs; lint; tests |
+
+SHARP's weights are under Apple's research-only license: fine for personal use, not for redistribution.
+
+## Choices
+
+| Choice | What 3dit does | Why |
+| --- | --- | --- |
+| Output | `photo.ply` always, plus one `-f` format, html by default | One mental model; the saved scene makes another format fast |
+| Camera | A swing around the subject, in degrees | The subject is seen from new angles; degrees do not depend on SHARP's depth guess |
+| Storage | Each image's files beside it; the model in an XDG cache | Deleting an image's files cleans it up; the model can be cleared without touching other tools |
+| Output size | The source's, long edge capped at 2048 px | Keeps the aspect ratio; never upscales small art |
+| Codecs | H.264 for `mp4`, VP9 for `webm` | H.264 plays everywhere; VP9 is a third the size |
+| Platform | Apple Silicon GPU only | A CPU render of a million Gaussians is far too slow |
+
+## Performance and limits
+
+On an M1 Max a 2048-pixel image becomes a 6-second loop in about 14 seconds. Reusing its `.ply`, another loop takes about 8 seconds and a page about 2.
+
+| Image | Source (px) | New scene (s) | `.ply` reused (s) | Video at 6° (px) |
+| --- | --- | --- | --- | --- |
+| Photo, upscaled | 1484×2048 | 13.8 | 7.8 | about 1118×2044 |
+| Photo | 1448×2000 | 13.0 | 7.1 | 1092×1996 |
+| Forest scene | 1024×1820 | 11.2 | 4.4 | 544×1816 |
+| AI art | 512×768 | 12.7 | 2.6 | 312×764 |
+| AI art, small | 350×500 | 9.4 | 3.1 | 288×496 |
+
+Times are for MP4. SHARP's prediction takes 5–7 s; metalsplat renders a 2048-px frame in about 32 ms. From a saved scene the 1448×2000 photo takes 6.6 s as a 1.3 MB MP4, 7.5 s as a 413 KB WebM and 1.6 s as a 26 MB page.
+
+- **Once per run:** loading the model takes about 8 s, and a run that reuses every scene skips it. The first run ever downloads the 2.8 GB checkpoint.
+- **Fixed scene size:** SHARP always outputs 1,179,648 Gaussians, so every `.ply` is 66 MB.
+- **Memory:** prediction uses about 11 GB of GPU memory; the process peaks at a 12.6 GB footprint in the memory Apple Silicon shares between CPU and GPU.
+- **Hidden sides:** one image cannot show what is behind the subject. Up to 8° the test images showed no holes; wider angles will.

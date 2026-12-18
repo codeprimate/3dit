@@ -1,0 +1,69 @@
+"""The scene sidecar: key, header-only key read, load, atomic save.
+
+SHARP's PLY helpers import torch, so they load inside the functions that need them,
+keeping the CLI path light.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+from threedit import constants as C
+from threedit.contracts import Scene
+from threedit.paths import atomic
+
+
+class _Foreign:
+    """Sentinel: the PLY exists but 3dit did not write it."""
+
+    def __repr__(self) -> str:
+        return "FOREIGN"
+
+
+FOREIGN = _Foreign()
+
+_KEY_PREFIX = f"comment {C.SCENE_KEY_COMMENT} ".encode()
+_END_HEADER = b"end_header"
+
+
+def scene_key(file_sha256: str, f_35mm: float) -> str:
+    """Identify a prediction: image bytes, focal (0.1 mm), model, and file format version."""
+    text = f"{file_sha256}|{f_35mm:.1f}|{C.MODEL_ID}|{C.SCENE_FORMAT}"
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def read_key(path: Path) -> str | None | _Foreign:
+    """Read the key from the PLY header only. None: no file. FOREIGN: no key comment."""
+    try:
+        with path.open("rb") as f:
+            head = f.read(C.PLY_HEADER_MAX_BYTES)
+    except FileNotFoundError:
+        return None
+    end = head.find(_END_HEADER)
+    if end != -1:
+        head = head[:end]
+    for line in head.splitlines():
+        if line.startswith(_KEY_PREFIX):
+            return line[len(_KEY_PREFIX) :].decode("ascii", errors="replace").strip()
+    return FOREIGN
+
+
+def load_scene(path: Path) -> Scene:
+    """Load a saved scene (linear colors, CPU). Any failure is the caller's cue to predict again."""
+    from sharp.utils.gaussians import load_ply
+
+    return load_ply(path)
+
+
+def save_scene(scene: Scene, key: str, path: Path) -> None:
+    """Write the PLY with the key comment via `.part`, then rename. The part never survives."""
+    from sharp.utils.gaussians import save_ply
+
+    gaussians, meta = scene
+    width, height = meta.resolution_px
+    with atomic(path) as part:
+        plydata = save_ply(gaussians, meta.focal_length_px, (height, width), part)
+        # plyfile's `comments` getter returns a copy, so append() would be lost.
+        plydata.comments = [*plydata.comments, f"{C.SCENE_KEY_COMMENT} {key}"]
+        plydata.write(part)

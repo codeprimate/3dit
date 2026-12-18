@@ -1,0 +1,8 @@
+.venv/
+tmp/
+__pycache__/
+*.part
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+.coverage

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Install pinned dependencies. Idempotent.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+usage() {
+  cat <<'H'
+Usage: bin/setup
+
+Installs the pinned toolchain (uv sync --group dev). Safe to rerun.
+Exit codes: 0 ok, 1 failure, 2 usage error.
+H
+}
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  "") ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+if ! command -v uv >/dev/null 2>&1; then
+  echo "uv not found; install it: curl -LsSf https://astral.sh/uv/install.sh | sh" >&2
+  exit 1
+fi
+if ! command -v ffmpeg >/dev/null 2>&1; then
+  echo "ffmpeg not on PATH; 3dit will use the bundled one. Recommended: brew install ffmpeg" >&2
+fi
+uv sync --group dev --quiet
+echo "ready: run uv run 3dit --help, or install the tool: uv tool install --editable ."

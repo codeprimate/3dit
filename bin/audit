@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Security lint rules, then dependency advisories.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# Scratch files live in a private temp dir that is removed on exit.
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+usage() {
+  cat <<'H'
+Usage: bin/audit
+
+  ruff S rules, then pip-audit on the locked PyPI dependencies
+  (git-pinned deps are skipped: pip-audit cannot audit them).
+Suppress an advisory with --ignore-vuln <id> below, with a comment saying why.
+Exit codes: 0 clean, 1 finding, 2 usage error.
+H
+}
+
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  "") ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+# THREEDIT_AUDIT_EXTRA_PATH: one more file to lint; the ops test uses it to prove a finding fails.
+uv run --quiet ruff check --quiet --select S . ${THREEDIT_AUDIT_EXTRA_PATH:+"$THREEDIT_AUDIT_EXTRA_PATH"} \
+  || { echo "security lint failed; fix the findings above" >&2; exit 1; }
+uv export --format requirements-txt --no-hashes --no-emit-project --quiet > "$work/req.all.txt"
+grep -v -e '@ git+' -e '^ *git+' "$work/req.all.txt" > "$work/req.txt" || true
+echo "audit: skipping git-pinned sharp and metalsplat (pip-audit cannot audit them)"
+uvx --quiet pip-audit -r "$work/req.txt" --disable-pip --no-deps --progress-spinner off >"$work/pip-audit.log" 2>&1 \
+  || { cat "$work/pip-audit.log" >&2; echo "dependency advisory found; upgrade the package or add --ignore-vuln with a reason" >&2; exit 1; }
+echo "audit: clean"

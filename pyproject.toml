@@ -1,0 +1,76 @@
+[project]
+name = "3dit"
+requires-python = ">=3.13,<3.14"
+dynamic = ["version"]
+description = "Turn one image into a looping MP4 in which the camera orbits the subject (Apple SHARP + metalsplat, macOS Apple Silicon)."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    # SHARP pinned to the full SHA of aed6527 (apple/ml-sharp).
+    # Never import sharp.cli or sharp.utils.gsplat: they pull CUDA-only gsplat.
+    "sharp @ git+https://github.com/apple/ml-sharp@aed6527499ef91cba3b54c18d49a870f25947190",
+    "metalsplat @ git+https://github.com/tchauffi/metalsplat@v0.3.0",
+    "torch>=2.16,<2.17",  # metalsplat compiles Metal shaders against torch at runtime; bump deliberately
+    # Imported directly by 3dit, though SHARP also pulls them in.
+    # Lower bounds at the audited lock: `uv tool install` ignores uv.lock.
+    "numpy>=2.5.5",
+    "pillow>=13.0.0",
+    "pillow-heif>=1.9.0",
+    "plyfile>=1.1.5",
+    "imageio-ffmpeg>=0.8.2",
+]
+
+[project.scripts]
+3dit = "threedit.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.version]
+path = "src/threedit/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/threedit"]
+
+[dependency-groups]
+dev = [
+    "coverage>=7.18.0",
+    "pytest",
+    "ruff",
+]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "PTH"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S603", "S607"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not gpu and not ops'"
+markers = [
+    "gpu: needs MPS and the SHARP model",
+    "ops: slow environment checks",
+]
+
+[tool.coverage.run]
+source = ["threedit"]
+omit = ["*/viewer/vendor/*"]
+
+[tool.coverage.report]
+skip_empty = true
+show_missing = true
+
+[tool.pyright]
+venvPath = "."
+venv = ".venv"
+extraPaths = ["src"]

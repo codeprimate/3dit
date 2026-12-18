@@ -1,0 +1,154 @@
+"""The model cache: download, verify, replace.
+
+Every download goes to `<name>.part`, is verified, then renamed over the final file.
+The final file is never touched until a new one has verified. torch and SHARP load
+only inside `default_verify`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from threedit import constants as C
+from threedit.paths import atomic
+
+Progress = Callable[[int, int | None], None]  # (bytes so far, total bytes if known)
+Verify = Callable[[Path], None]
+
+DOWNLOAD_FAILED = "could not download the model; check the network and retry"
+
+
+class ModelError(Exception):
+    """A download or verification failed. `str(err)` is the reason."""
+
+
+class ModelDirError(ModelError):
+    """The cache directory is not writable."""
+
+
+def default_verify(path: Path) -> None:
+    """Load the checkpoint with weights_only and a strict load into a fresh predictor."""
+    import torch
+    from sharp.models import PredictorParams, create_predictor
+
+    state = torch.load(path, weights_only=True, map_location="cpu")
+    create_predictor(PredictorParams()).load_state_dict(state, strict=True)
+
+
+def _reason(err: BaseException) -> str:
+    if isinstance(err, urllib.error.HTTPError):
+        return f"HTTP {err.code}"
+    if isinstance(err, urllib.error.URLError):
+        err = err.reason if isinstance(err.reason, BaseException) else err
+    if isinstance(err, TimeoutError):
+        return "connection timed out"
+    return str(err) or type(err).__name__
+
+
+class ModelCache:
+    def __init__(
+        self,
+        dir: Path,  # noqa: A002 - the plan's name
+        url: str = C.SHARP_MODEL_URL,
+        name: str = C.MODEL_NAME,
+        verify: Verify = default_verify,
+        sha256: str | None = C.MODEL_SHA256,
+    ):
+        self.dir = dir
+        self.url = url
+        self.name = name
+        self.verify = verify
+        self.sha256 = sha256  # None skips the digest check (tests serve their own bytes)
+
+    @property
+    def path(self) -> Path:
+        return self.dir / self.name
+
+    @property
+    def part(self) -> Path:
+        return self.dir / f"{self.name}.part"
+
+    def status(self) -> dict[str, Any]:
+        size = self.path.stat().st_size if self.path.is_file() else None
+        return {"name": self.name, "present": size is not None, "bytes": size or 0}
+
+    def ensure(self, progress: Progress | None = None) -> Path:
+        """The model path, downloading and verifying it first when absent."""
+        if self.path.is_file():
+            return self.path
+        try:
+            return self.download_verified(progress)
+        except ModelDirError:
+            raise
+        except ModelError as err:
+            raise ModelError(DOWNLOAD_FAILED) from err
+
+    def refresh(self, progress: Progress | None = None) -> Path:
+        """Download anew; replace the old file only after the new one verifies."""
+        try:
+            return self.download_verified(progress)
+        except ModelError as err:
+            raise ModelError(f"refresh failed: {err}; the previous model is unchanged") from err
+
+    def download_verified(self, progress: Progress | None = None) -> Path:
+        try:
+            self.dir.mkdir(parents=True, exist_ok=True)
+        except PermissionError as err:
+            raise ModelDirError(f"cannot write to {self.dir}; check its permissions") from err
+        with atomic(self.path, self.part):
+            self._download(progress)
+            self._check_digest()
+            try:
+                self.verify(self.part)
+            except Exception as err:
+                raise ModelError(f"downloaded file failed verification: {_reason(err)}") from err
+        return self.path
+
+    def _check_digest(self) -> None:
+        if self.sha256 is None:
+            return
+        digest = hashlib.sha256()
+        with self.part.open("rb") as f:
+            while chunk := f.read(C.DOWNLOAD_CHUNK_BYTES):
+                digest.update(chunk)
+        if digest.hexdigest() != self.sha256:
+            raise ModelError("downloaded file failed verification: checksum mismatch")
+
+    def _download(self, progress: Progress | None) -> None:
+        if not self.url.startswith(("https://", "http://")):
+            raise ModelError(f"unsupported model URL {self.url}")
+        try:
+            with urllib.request.urlopen(self.url, timeout=C.DOWNLOAD_TIMEOUT_S) as resp:  # noqa: S310
+                length = resp.headers.get("Content-Length")
+                total = int(length) if length and length.isdigit() else None
+                done = 0
+                with self.part.open("wb") as out:
+                    while chunk := resp.read(C.DOWNLOAD_CHUNK_BYTES):
+                        out.write(chunk)
+                        done += len(chunk)
+                        if progress:
+                            progress(done, total)
+                if total is not None and done != total:
+                    raise ModelError(f"download ended early ({done} of {total} bytes)")
+        except PermissionError as err:
+            raise ModelDirError(f"cannot write to {self.dir}; check its permissions") from err
+        except OSError as err:  # URLError, HTTPError, timeouts and resets are all OSErrors
+            raise ModelError(_reason(err)) from err
+
+    def removable(self) -> list[Path]:
+        """What `clear` removes: regular files and symlinks directly in the dir."""
+        if self.dir.is_symlink():
+            raise ModelDirError(f"{self.dir} is a symlink; clear the folder it points to instead")
+        if not self.dir.is_dir():
+            return []
+        return [e for e in self.dir.iterdir() if e.is_symlink() or e.is_file()]
+
+    def clear(self) -> None:
+        """Unlink what `removable` lists; a symlink is removed, never followed."""
+        for entry in self.removable():
+            entry.unlink()

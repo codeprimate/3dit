@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Lint and format check. --fix applies fixes.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+usage() {
+  cat <<'H'
+Usage: bin/lint [--fix]
+
+Runs ruff check and ruff format --check. --fix applies both fixes.
+Exit codes: 0 clean, 1 findings, 2 usage error.
+H
+}
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  --fix) uv run --quiet ruff check --fix --quiet && uv run --quiet ruff format --quiet
+         echo "lint: fixed"; exit 0 ;;
+  "") ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+uv run --quiet ruff check --quiet || { echo "lint failed; fix: bin/lint --fix" >&2; exit 1; }
+uv run --quiet ruff format --check --quiet || { echo "format failed; fix: bin/lint --fix" >&2; exit 1; }
+echo "lint: clean"
