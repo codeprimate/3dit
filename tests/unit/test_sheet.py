@@ -117,3 +117,18 @@ def test_line_removal_keeps_thin_parts_of_figures():
     kept = sheet.remove_guide_lines(mask)
     assert not kept[50:52].any()
     assert kept[150:152, 100:180].all() and kept[100:300, 180:220].all()
+
+
+def test_missed_shapes_are_added_but_shadows_are_not():
+    """Guards a floor shadow joining a figure (the shape model makes it a plate), and a
+    small extra the segmenter dropped staying lost."""
+    seg = np.zeros((200, 300), np.uint8)
+    seg[20:180, 40:80] = 255  # the figure, as u2net drew it
+    plain = np.zeros((200, 300), np.uint8)
+    plain[20:180, 40:80] = 255
+    plain[175:185, 20:110] = 255  # a shadow around the feet, touching the figure
+    plain[30:60, 200:230] = 255  # a prop u2net missed
+    out = sheet.add_missed_shapes(seg, plain)
+    assert out[182, 25] == 0 and out[182, 100] == 0  # shadow left out
+    assert (out[30:60, 200:230] == 255).all()  # prop added
+    assert (out[20:180, 40:80] == 255).all()

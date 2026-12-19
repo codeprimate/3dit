@@ -40,7 +40,7 @@ flowchart TD
     K -- yes --> S["Load the scene"]
     K -- no --> G{"Gate: 3+ figures<br/>on a plain background?"}
     G -- no --> P["Photo path (SHARP)"]
-    G -- yes --> M["Mask: the image's alpha, else<br/>u2net ∪ not-background"]
+    G -- yes --> M["Mask: the image's alpha, else u2net,<br/>plus shapes it missed; guide lines removed"]
     M --> C["Components, left to right"]
     C --> L{"CLIP: 3+ full-body<br/>views?"}
     L -- no --> P
@@ -56,7 +56,8 @@ flowchart TD
 
 - **Views.** Front, side and rear are the three left-most components that CLIP's image encoder calls full-body views. Extras (a face, a prop) can sit anywhere, even between two views. Views may differ in size and height: each is cropped to its own figure.
 - **Facing.** The shape model needs to know which way the side view faces. A silhouette test guesses first: toes stick out ahead of the ankles. After shaping, the mesh's silhouette at +90° and −90° is compared with the side view, and the better fit decides. A wrong guess barely changes the shape.
-- **Color.** Hunyuan3D-2mv's texture stage needs CUDA, so 3dit paints the shape itself. Each surface point is projected into each view (orthographic, each view fitted to the mesh by height and center). Its color blends the views that see it, weighted by how squarely they face it. A depth test keeps hidden points from taking a view's color, and each view's mask is eroded so a pale edge halo stays off. The side the sheet does not show takes the side view, mirrored, at half weight.
+- **Color.** Hunyuan3D-2mv's texture stage needs CUDA, so 3dit paints the shape itself. Each surface point is projected into each view (orthographic). Each view is fitted to the mesh by a short search over scale and offset that best overlays the mesh's silhouette on the view's mask, starting from aligned centroids so stray hair or a floor shadow can't skew it. A point's color blends the views that see it, weighted by how squarely they face it and how far it lies inside the view's mask. A depth test keeps hidden points from taking a view's color, and each mask is eroded so a pale edge halo stays off. The side the sheet does not show takes the side view, mirrored, only where no real view reaches.
+- **Known limit.** Views are placed at exactly 0°, 90° and 180°. A "side" view drawn a little toward three-quarters paints its face slightly onto the hair. Neither outlines nor flat cartoon colors pin the true angle down reliably (both were tried).
 - **Scene.** 600,000 flat discs on the surface, in SHARP's PLY format with a `threedit-scene-kind sheet` comment. The figure is 1.8 units tall, facing the camera; the scene camera frames the whole turn.
 - **Key.** A sheet's key hashes the image bytes, the shape model, the pipeline version and the file format. A rerun reads only the header and loads no model.
 

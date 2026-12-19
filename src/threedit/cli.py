@@ -347,7 +347,6 @@ class _Run:
 
         With --as sheet, an image that is not a sheet fails the Job instead.
         """
-        import numpy as np
 
         from threedit import sheet
 
@@ -364,7 +363,7 @@ class _Run:
             alpha = segmenter.alpha(img.pixels)  # type: ignore[union-attr]
             plain = sheet.background_mask(img.pixels)
             if plain is not None:
-                alpha = np.maximum(alpha, plain)
+                alpha = sheet.add_missed_shapes(alpha, plain)
         found = sheet.components(img.pixels, alpha)
         classifier = self.get_tool("classify", name)
         self.rep.step(name, "telling views from extras")
@@ -420,9 +419,8 @@ class _Run:
         mesh = shaper.predict(views, on_step)  # type: ignore[union-attr]
         pipe.done()
         pipe.start("color")
-        side = surface.side_facing(mesh, views.side[..., 3], views.side_label)
+        placed, side = surface.build(mesh, views)
         log.debug("%s: side view faces %s", name, side)
-        placed = surface.build(mesh, views, side)
         the_scene = surface.to_scene(placed)
         rep.step(name, "saving scene")
         scene.save_scene(the_scene, scene.sheet_key(img_sha), job.ply_path, kind="sheet")

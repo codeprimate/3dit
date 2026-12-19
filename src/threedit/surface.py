@@ -56,30 +56,146 @@ def fit(xy: np.ndarray, alpha: np.ndarray) -> Fit:
     )
 
 
-def silhouette_iou(mesh: trimesh.Trimesh, alpha: np.ndarray, azimuth_deg: float) -> float:
-    """IoU of the mesh's filled silhouette at this azimuth and the panel's alpha, at low res."""
-    from PIL import Image, ImageDraw
+def _small(alpha: np.ndarray) -> tuple[np.ndarray, float]:
+    """The panel's mask at SHEET_SILHOUETTE_PX tall, and that scale."""
+    from PIL import Image
 
     k = C.SHEET_SILHOUETTE_PX / alpha.shape[0]
-    small = np.asarray(
-        Image.fromarray(alpha).resize((max(1, round(alpha.shape[1] * k)), C.SHEET_SILHOUETTE_PX))
+    size = (max(1, round(alpha.shape[1] * k)), C.SHEET_SILHOUETTE_PX)
+    return np.asarray(Image.fromarray(alpha).resize(size)) > C.SHEET_ALPHA_CUTOFF, k
+
+
+def _silhouette(u: np.ndarray, v: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """Surface points splatted to a filled silhouette: closed, holes filled."""
+    from scipy import ndimage
+
+    h, w = shape
+    sil = np.zeros(shape, bool)
+    ui, vi = np.round(u).astype(int), np.round(v).astype(int)
+    ok = (ui >= 0) & (ui < w) & (vi >= 0) & (vi < h)
+    sil[vi[ok], ui[ok]] = True
+    sil = ndimage.binary_closing(sil, iterations=2, border_value=0)
+    return ndimage.binary_fill_holes(sil)
+
+
+@dataclass(frozen=True)
+class Registration:
+    """Where a panel's camera was: its turn around the figure, and the 2D fit."""
+
+    azimuth: float
+    fit: Fit  # in the panel's own pixels
+    iou: float
+
+
+def _iou(a: np.ndarray, b: np.ndarray) -> float:
+    return float((a & b).sum() / max(1, (a | b).sum()))
+
+
+def _centroid(mask: np.ndarray) -> np.ndarray:
+    ys, xs = np.nonzero(mask)
+    return np.array([xs.mean(), ys.mean()]) if len(xs) else np.zeros(2)
+
+
+def _best_shift(sil: np.ndarray, mask: np.ndarray, pivot: tuple[float, float]):
+    """The scale about `pivot` and shift that best overlay `sil` on `mask`: (iou, s, dx, dy).
+    The search starts with the centroids aligned: thin strays (a wisp, a floor plate) move
+    a bounding box far more than a centroid."""
+    from PIL import Image
+
+    h = mask.shape[0]
+    img = Image.fromarray(sil)
+    px, py = pivot
+
+    def score(s: float, dx: float, dy: float) -> float:
+        # PIL maps each output pixel back to its input: x_in = (x_out - px - dx) / s + px
+        data = (1 / s, 0, px - (px + dx) / s, 0, 1 / s, py - (py + dy) / s)
+        moved = np.asarray(img.transform(img.size, Image.Transform.AFFINE, data))
+        return _iou(moved, mask)
+
+    start = _centroid(mask) - _centroid(sil)
+    best = max(
+        (_iou(sil, mask), 1.0, 0.0, 0.0),
+        (score(1.0, *start), 1.0, float(start[0]), float(start[1])),
     )
-    xy = (mesh.vertices @ rotation(azimuth_deg).T)[:, :2]
-    u, v = fit(xy, small).apply(xy)
-    tri = np.stack([u, v], axis=1)[mesh.faces]  # (F, 3, 2)
-    canvas = Image.new("1", (small.shape[1], small.shape[0]), 0)
-    draw = ImageDraw.Draw(canvas)
-    for t in tri:
-        draw.polygon([tuple(p) for p in t], fill=1)
-    sil = np.asarray(canvas, bool)
-    mask = small > C.SHEET_ALPHA_CUTOFF
-    return float((sil & mask).sum() / max(1, (sil | mask).sum()))
+
+    reach = C.SHEET_SHIFT_SEARCH * h
+    for step, scales in ((reach / 4, np.linspace(*C.SHEET_SCALE_SEARCH, 5)), (reach / 16, None)):
+        _, s0, x0, y0 = best
+        ss = scales if scales is not None else s0 * np.array([0.98, 0.99, 1.0, 1.01, 1.02])
+        span = 4 * step
+        for s in ss:
+            for dx in np.arange(x0 - span, x0 + span + 1e-9, step):
+                for dy in np.arange(y0 - span, y0 + span + 1e-9, step):
+                    iou = score(float(s), float(dx), float(dy))
+                    if iou > best[0]:
+                        best = (iou, float(s), float(dx), float(dy))
+    return best
+
+
+def register(points: np.ndarray, alpha: np.ndarray, azimuth: float, spread: float) -> Registration:
+    """Find the panel's camera: the turn (azimuth ± spread) and 2D fit whose silhouette of
+    the surface points best matches the panel's mask. Sheet views are drawn by hand or by a
+    model, so a "side" view is often a few degrees off a true profile."""
+    mask, k = _small(alpha)
+    best: tuple | None = None
+
+    def trial(az: float) -> tuple:
+        xy = (points @ rotation(az).T)[:, :2]
+        base = fit(xy, (mask * 255).astype(np.uint8))
+        u, v = base.apply(xy)
+        iou, s, dx, dy = _best_shift(_silhouette(u, v, mask.shape), mask, base.panel_center)
+        return iou, az, base, s, dx, dy
+
+    coarse = np.arange(azimuth - spread, azimuth + spread + 1e-9, 5.0) if spread else [azimuth]
+    for az in coarse:
+        t = trial(float(az))
+        best = t if best is None or t[0] > best[0] else best
+    if spread:
+        for az in (best[1] - 2.5, best[1] + 2.5):
+            t = trial(float(az))
+            best = t if t[0] > best[0] else best
+    iou, az, base, s, dx, dy = best
+    pcx, pcy = base.panel_center
+    full = Fit(base.scale * s / k, base.mesh_center, ((pcx + dx) / k, (pcy + dy) / k))
+    return Registration(az % 360, full, iou)
+
+
+def silhouette_iou(mesh: trimesh.Trimesh, alpha: np.ndarray, azimuth_deg: float) -> float:
+    """IoU of the mesh's silhouette at exactly this azimuth and the panel's mask, after the
+    best 2D fit."""
+    points, _normals, _spacing = sample(mesh, 60_000)
+    return register(points, alpha, azimuth_deg, 0.0).iou
+
+
+def register_views(points: np.ndarray, views: Views) -> tuple[SideLabel, dict[str, Registration]]:
+    """Each panel's 2D fit at its nominal angle, and which side the side view shows (the
+    better silhouette fit at +90° or −90°; the toes test when the two are too close to
+    call). The unseen side is the side view mirrored, at the opposite angle.
+
+    The angles stay nominal: a sheet's "side" view is often a few degrees off a true
+    profile, but neither outlines nor flat cartoon colors pin that angle down reliably."""
+    side_a = views.side[..., 3]
+    left = register(points, side_a, AZIMUTH["left"], 0.0)
+    right = register(points, side_a, AZIMUTH["right"], 0.0)
+    if abs(left.iou - right.iou) < C.SHEET_FACING_MARGIN:
+        side: SideLabel = views.side_label
+    else:
+        side = "left" if left.iou > right.iou else "right"
+    seen = left if side == "left" else right
+    other = OPPOSITE[side]
+    return side, {
+        "front": register(points, views.front[..., 3], 0.0, 0.0),
+        side: seen,
+        "back": register(points, views.rear[..., 3], 180.0, 0.0),
+        other: register(points, views.side[:, ::-1, 3].copy(), AZIMUTH[other], 0.0),
+    }
 
 
 def side_facing(mesh: trimesh.Trimesh, side_alpha: np.ndarray, guess: SideLabel) -> SideLabel:
-    """Which azimuth the side panel shows: the better silhouette fit, else the toes test."""
-    left = silhouette_iou(mesh, side_alpha, AZIMUTH["left"])
-    right = silhouette_iou(mesh, side_alpha, AZIMUTH["right"])
+    """Which side the side panel shows; see register_views."""
+    points, _normals, _spacing = sample(mesh, 60_000)
+    left = register(points, side_alpha, AZIMUTH["left"], 0.0).iou
+    right = register(points, side_alpha, AZIMUTH["right"], 0.0).iou
     if abs(left - right) < C.SHEET_FACING_MARGIN:
         return guess
     return "left" if left > right else "right"
@@ -89,60 +205,98 @@ def srgb_to_linear(c: np.ndarray) -> np.ndarray:
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 
 
-def _panels(views: Views, side: SideLabel) -> list[tuple[str, np.ndarray, float]]:
-    """(view, RGBA float panel, trust) for every azimuth; the unseen side is the side mirrored."""
-    f = lambda a: a.astype(np.float32) / 255  # noqa: E731
-    return [
-        ("front", f(views.front), 1.0),
-        (side, f(views.side), 1.0),
-        ("back", f(views.rear), 1.0),
-        (OPPOSITE[side], f(views.side[:, ::-1]), C.SHEET_MIRROR_TRUST),
-    ]
+@dataclass(frozen=True)
+class Projection:
+    """One panel seen from the surface: each point's color there and how far to trust it."""
+
+    rgb: np.ndarray  # (N, 3) linear
+    weight: np.ndarray  # (N,): facing, edge distance and visibility; 0 where unseen
+
+
+def project(
+    points: np.ndarray, normals: np.ndarray, rgba: np.ndarray, azimuth: float, f: Fit | None
+) -> Projection:
+    """Look up each point in a panel (uint8 RGBA) from a camera at `azimuth`, through the 2D
+    fit `f` (else a bounding-box fit). Hidden points, points outside the eroded mask and
+    points turned away get no weight; trust fades in from the mask's edge."""
+    from scipy import ndimage
+
+    img = rgba.astype(np.float32) / 255
+    R = rotation(azimuth)
+    p = points @ R.T  # larger z is nearer this view's camera
+    h, w = img.shape[:2]
+    alpha = img[..., 3] > 0.5
+    f = f or fit(p[:, :2], (alpha * 255).astype(np.uint8))
+    u, v = f.apply(p[:, :2])
+    ui, vi = np.round(u).astype(int), np.round(v).astype(int)
+    inside = (ui >= 0) & (ui < w) & (vi >= 0) & (vi < h)
+    # Depth test on a coarse grid, so sampled points occlude each other without holes.
+    cell = max(2, round(np.sqrt(alpha.sum() / max(1, len(points)) * 16)))
+    gw = w // cell + 1
+    cells = np.where(inside, (vi // cell) * gw + ui // cell, 0)
+    zbuf = np.full((h // cell + 1) * gw, -np.inf)
+    np.maximum.at(zbuf, cells[inside], p[inside, 2])
+    height = p[:, 1].max() - p[:, 1].min()
+    visible = inside & (p[:, 2] >= zbuf[cells] - 0.01 * height)
+    # Erode the mask (AI panels often carry a pale halo at the figure's edge), then let
+    # trust grow with the distance from it.
+    erode = max(1, round(C.SHEET_ERODE_FRACTION * f.scale * height))
+    core = ndimage.binary_erosion(alpha, iterations=erode)
+    ramp = max(1.0, C.SHEET_EDGE_RAMP * f.scale * height)
+    inner = np.clip(ndimage.distance_transform_edt(core) / ramp, 0.0, 1.0)
+    uc, vc = np.clip(ui, 0, w - 1), np.clip(vi, 0, h - 1)
+    facing = np.clip(normals @ (R.T @ np.array([0, 0, 1.0])), 0, None)
+    ok = visible & core[vc, uc] & (facing > 0.05)
+    weight = facing**C.SHEET_FACING_POWER * inner[vc, uc] * ok
+    return Projection(srgb_to_linear(img[vc, uc, :3].astype(np.float64)), weight)
 
 
 def color_points(
-    points: np.ndarray, normals: np.ndarray, views: Views, side: SideLabel
+    points: np.ndarray,
+    normals: np.ndarray,
+    views: Views,
+    side: SideLabel,
+    cameras: dict[str, Registration] | None = None,
 ) -> np.ndarray:
-    """Linear RGB per point: a facing²-weighted blend of the views that see it."""
-    from scipy import ndimage
+    """Linear RGB per point: a facing²-weighted blend of the views that see it, each
+    through its registered 2D fit (else a bounding-box fit). The mirrored side view only
+    fills what no real view reaches: blended in, its misplaced face lands in the hair."""
     from scipy.spatial import cKDTree
 
     acc = np.zeros((len(points), 3))
     wsum = np.zeros(len(points))
-    for view, img, trust in _panels(views, side):
-        R = rotation(AZIMUTH[view])
-        p = points @ R.T  # larger z is nearer this view's camera
-        h, w = img.shape[:2]
-        alpha = img[..., 3] > 0.5
-        f = fit(p[:, :2], (alpha * 255).astype(np.uint8))
-        u, v = f.apply(p[:, :2])
-        ui, vi = np.round(u).astype(int), np.round(v).astype(int)
-        inside = (ui >= 0) & (ui < w) & (vi >= 0) & (vi < h)
-        # Depth test on a coarse grid, so sampled points occlude each other without holes.
-        cell = max(2, round(np.sqrt(alpha.sum() / max(1, len(points)) * 16)))
-        gw = w // cell + 1
-        cells = np.where(inside, (vi // cell) * gw + ui // cell, 0)
-        zbuf = np.full((h // cell + 1) * gw, -np.inf)
-        np.maximum.at(zbuf, cells[inside], p[inside, 2])
-        height = p[:, 1].max() - p[:, 1].min()
-        visible = inside & (p[:, 2] >= zbuf[cells] - 0.01 * height)
-        # Erode the mask: AI panels often carry a pale halo at the figure's edge.
-        erode = max(1, round(C.SHEET_ERODE_FRACTION * f.scale * height))
-        core = ndimage.binary_erosion(alpha, iterations=erode)
-        uc, vc = np.clip(ui, 0, w - 1), np.clip(vi, 0, h - 1)
-        facing = np.clip(normals @ (R.T @ np.array([0, 0, 1.0])), 0, None)
-        ok = visible & core[vc, uc] & (facing > 0.05)
-        weight = trust * facing**2 * ok
-        acc += weight[:, None] * srgb_to_linear(img[vc, uc, :3].astype(np.float64))
-        wsum += weight
+    mirror = None
+    for view, rgba, trust in _panels_u8(views, side):
+        camera = cameras.get(view) if cameras else None
+        az = camera.azimuth if camera else AZIMUTH[view]
+        proj = project(points, normals, rgba, az, camera.fit if camera else None)
+        if trust < 1.0:
+            mirror = proj  # the unseen side: only where no real view reaches
+            continue
+        acc += proj.weight[:, None] * proj.rgb
+        wsum += proj.weight
+    if mirror is not None:
+        fill = (wsum < C.SHEET_FILL_BELOW) * mirror.weight
+        acc += fill[:, None] * mirror.rgb
+        wsum += fill
 
-    colored = wsum > 1e-6
+    colored = wsum > 1e-9
     colors = np.zeros((len(points), 3))
     colors[colored] = acc[colored] / wsum[colored, None]
     if colored.any() and (~colored).any():
         _, nn = cKDTree(points[colored]).query(points[~colored], k=4)
         colors[~colored] = colors[colored][nn].mean(axis=1)
     return np.clip(colors, 0.0, 1.0)
+
+
+def _panels_u8(views: Views, side: SideLabel) -> list[tuple[str, np.ndarray, float]]:
+    """(view, RGBA panel, trust) for every azimuth; the unseen side is the side mirrored."""
+    return [
+        ("front", views.front, 1.0),
+        (side, views.side, 1.0),
+        ("back", views.rear, 1.0),
+        (OPPOSITE[side], np.ascontiguousarray(views.side[:, ::-1]), C.SHEET_MIRROR_TRUST),
+    ]
 
 
 def sample(mesh: trimesh.Trimesh, n: int) -> tuple[np.ndarray, np.ndarray, float]:
@@ -236,9 +390,13 @@ def place(points: np.ndarray, normals: np.ndarray, colors: np.ndarray, spacing: 
     )
 
 
-def build(mesh: trimesh.Trimesh, views: Views, side: SideLabel) -> Placed:
+def build(mesh: trimesh.Trimesh, views: Views) -> tuple[Placed, SideLabel]:
+    """The scene's Gaussians, and which side the side view turned out to show."""
     points, normals, spacing = sample(mesh, C.SHEET_POINTS)
-    return place(points, normals, color_points(points, normals, views, side), spacing)
+    step = max(1, len(points) // C.SHEET_REGISTER_POINTS)
+    side, cameras = register_views(points[::step], views)
+    colors = color_points(points, normals, views, side, cameras)
+    return place(points, normals, colors, spacing), side
 
 
 def to_scene(placed: Placed) -> Scene:

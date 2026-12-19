@@ -67,7 +67,7 @@ def test_colors_land_on_the_side_they_came_from(views):
 def test_placed_scene_stands_up_facing_the_camera(views):
     """Guards an upside-down or backward figure, and scales below SPZ's floor."""
     mesh, v = views
-    placed = surface.build(mesh, v, "left") if C.SHEET_POINTS <= 10_000 else None
+    placed = surface.build(mesh, v)[0] if C.SHEET_POINTS <= 10_000 else None
     if placed is None:
         points, normals, spacing = surface.sample(mesh, 6000)
         placed = surface.place(
@@ -98,3 +98,25 @@ def test_scene_round_trips_through_ply_and_spz(views, tmp_path):
     loaded = scene.load_scene(path)
     assert loaded[0].mean_vectors.shape[1] == len(placed.means)
     assert len(spz.encode(path)) > 0
+
+
+def test_registration_fits_an_offset_panel(views):
+    """Guards a stray wisp or floor plate skewing the panel's fit (a bounding box would)."""
+    mesh, v = views
+    points, _n, _s = surface.sample(mesh, 20_000)
+    padded = np.zeros((v.front.shape[0] + 40, v.front.shape[1] + 60, 4), np.uint8)
+    padded[30 : 30 + v.front.shape[0], 50 : 50 + v.front.shape[1]] = v.front
+    padded[-6:, :] = (255, 0, 0, 255)  # a thin plate across the bottom
+    clean = surface.register(points, v.front[..., 3], 0.0, 0.0).fit
+    got = surface.register(points, padded[..., 3], 0.0, 0.0).fit
+    assert got.scale == pytest.approx(clean.scale, rel=0.03)
+    assert got.panel_center[0] == pytest.approx(clean.panel_center[0] + 50, abs=3)
+    assert got.panel_center[1] == pytest.approx(clean.panel_center[1] + 30, abs=3)
+
+
+def test_register_views_picks_the_side_and_mirrors_it(views):
+    mesh, v = views
+    points, _n, _s = surface.sample(mesh, 20_000)
+    side, cams = surface.register_views(points, v)
+    assert side == "left"
+    assert (cams["left"].azimuth, cams["right"].azimuth) == (90.0, 270.0)

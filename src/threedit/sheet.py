@@ -127,6 +127,28 @@ def background_mask(pixels: np.ndarray) -> np.ndarray | None:
     return far.astype(np.uint8) * 255
 
 
+def add_missed_shapes(alpha: np.ndarray, plain: np.ndarray) -> np.ndarray:
+    """The segmenter's mask, plus the plain-background mask's shapes it missed entirely.
+
+    u2net draws the figures' outlines well but can drop a small extra (a face, a prop) on
+    flat art. Pixel by pixel, the background mask would also bring back floor shadows
+    under the feet, which the shape model turns into a plate; whole missed shapes don't.
+    """
+    from scipy import ndimage
+
+    covered = alpha > C.SHEET_ALPHA_CUTOFF
+    labels, n = ndimage.label(remove_guide_lines(plain > 0))
+    if n == 0:
+        return alpha
+    sizes = np.bincount(labels.ravel())
+    overlap = np.bincount(labels.ravel(), weights=covered.ravel())
+    missed = overlap < C.SHEET_MISSED_OVERLAP * np.maximum(sizes, 1)
+    missed[0] = False
+    out = alpha.copy()
+    out[missed[labels]] = 255
+    return out
+
+
 def looks_like_sheet(pixels: np.ndarray, alpha: np.ndarray | None = None) -> bool:
     """Cheap first test, no model: at least three separate figures on a plain background."""
     if alpha is not None:
