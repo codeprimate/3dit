@@ -1,0 +1,60 @@
+name: Pusherbot asset
+description: A pusherbot asset 3dit builds badly, or a new asset to bring through the pipeline.
+labels: [asset]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Attach only generated or licensed art. Never attach personal photos.
+  - type: input
+    id: asset
+    attributes:
+      label: Asset
+      description: The asset's name in pusherbot.
+      placeholder: pusherbot hero, idle
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Source
+      options:
+        - Character sheet
+        - Photo
+    validations:
+      required: true
+  - type: dropdown
+    id: output
+    attributes:
+      label: Output pusherbot needs
+      multiple: true
+      options:
+        - .ply scene
+        - Page (html)
+        - Turntable video (mp4/webm)
+    validations:
+      required: true
+  - type: checkboxes
+    id: stage
+    attributes:
+      label: Where it goes wrong
+      options:
+        - label: Mask (halos, missing parts)
+        - label: Shape (mesh, proportions)
+        - label: Paint (color, blur, seams, mirrored side)
+        - label: Rig or motion
+        - label: Not built yet
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong, or what is needed
+      description: Point to angles or frames. Attach the contact sheet from `bin/score-sheet --contact` for paint problems.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: What the asset must look like or do to ship in pusherbot.
+    validations:
+      required: true

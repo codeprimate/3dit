@@ -1,0 +1,22 @@
+name: Feature
+description: A change to 3dit itself.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What can't you do now? Name the pusherbot need if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The change you have in mind, if any.
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+    validations:
+      required: true
