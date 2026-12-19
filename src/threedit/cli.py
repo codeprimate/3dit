@@ -29,7 +29,9 @@ from threedit.contracts import (
     Job,
     JobError,
     Options,
+    PersonDetector,
     PoseDetector,
+    PoseEstimator,
     Predictor,
     Renderer,
     Rig,
@@ -80,7 +82,7 @@ Usage
 
   A character sheet shows one character's full-body front, side and rear views,
   left to right, on a plain background; other panels (a face, a prop) are ignored.
-  3dit spots sheets by itself. The first sheet downloads about 6.8 GB of models.
+  3dit spots sheets by itself. The first sheet downloads about 7.3 GB of models.
 
 Formats (-f, --format)
   html   the scene in a page that opens in any browser (default)
@@ -103,7 +105,7 @@ Exit: 0 done · 1 an image failed · 2 usage error · 130 interrupted"""
 Outcome = Literal["written", "skipped"]
 PredictorFactory = Callable[[ModelCache], Predictor]
 RendererFactory = Callable[[], Renderer]
-SheetTool = Segmenter | Classifier | ShapePredictor | PoseDetector
+SheetTool = Segmenter | Classifier | ShapePredictor | PersonDetector | PoseEstimator | PoseDetector
 SheetFactory = Callable[[str, ModelCache], SheetTool]  # (kind in the registry, its cache)
 
 SHEET_MODEL_TEXT = C.SHEET_MODEL_TEXT
@@ -369,6 +371,7 @@ class _Run:
             plain = sheet.background_mask(img.pixels)
             if plain is not None:
                 alpha = sheet.add_missed_shapes(alpha, plain)
+                alpha = sheet.drop_open_background(alpha, img.pixels)
         found = sheet.components(img.pixels, alpha)
         classifier = self.get_tool("classify", name)
         self.rep.step(name, "telling views from extras")
@@ -384,11 +387,30 @@ class _Run:
             n = sum(is_body)
             self.photo_note = f"not a character sheet ({n} full-body view{'s' if n != 1 else ''})"
             return None
+        front_marks, side_marks = self.find_landmarks(name, views.front.rgba, views.side.rgba)
         ignored = f", {views.extras} extra{'s' if views.extras != 1 else ''} ignored"
         self.pipe.done("front · side · rear" + (ignored if views.extras else ""))
         guess = sheet.side_guess(sheet.toes_score(views.side.rgba[..., 3]))
         log.debug("%s: toes test says the side view faces %s", name, guess)
-        return Views(views.front.rgba, views.side.rgba, views.rear.rgba, guess), views.extras
+        found_views = Views(
+            views.front.rgba, views.side.rgba, views.rear.rgba, guess, front_marks, side_marks
+        )
+        return found_views, views.extras
+
+    def find_landmarks(self, name: str, front: np.ndarray, side: np.ndarray) -> tuple:
+        """The front and side panels' landmarks (each None when no figure is found)."""
+        from threedit import landmarks
+
+        person = self.get_tool("person", name)
+        pose = self.get_tool("landmarks", name)
+        self.rep.step(name, "finding faces and joints")
+        found = tuple(
+            landmarks.detect(panel, person, pose)  # type: ignore[arg-type]
+            for panel in (front, side)
+        )
+        for panel, marks in zip(("front", "side"), found, strict=True):
+            log.debug("%s: %s landmarks %s", name, panel, "found" if marks else "not found")
+        return found
 
     def sheet_stages(self) -> list[tuple[str, str, float]]:
         """The sheet pipeline's stages for this run's format, with typical seconds."""
@@ -547,9 +569,15 @@ class _Run:
 
 
 def amount_of(kind: str) -> str:
-    return {"shape": "4.9 GB", "classify": "1.7 GB", "segment": "176 MB", "pose": "186 MB"}.get(
-        kind, ""
-    )
+    sizes = {
+        "shape": "4.9 GB",
+        "classify": "1.7 GB",
+        "segment": "176 MB",
+        "person": "202 MB",
+        "landmarks": "134 MB",
+        "pose": "186 MB",
+    }
+    return sizes.get(kind, "")
 
 
 def _empty_gpu() -> None:
@@ -574,6 +602,14 @@ def _default_sheet_factory(kind: str, cache: ModelCache) -> SheetTool:
         from threedit.classify import ClipClassifier
 
         return ClipClassifier(cache)
+    if kind == "person":
+        from threedit.landmarks import YoloxPersonDetector
+
+        return YoloxPersonDetector(cache)
+    if kind == "landmarks":
+        from threedit.landmarks import DwposeEstimator
+
+        return DwposeEstimator(cache)
     if kind == "pose":
         from threedit.pose import RtmPose
 

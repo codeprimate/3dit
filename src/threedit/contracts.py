@@ -125,13 +125,25 @@ SideLabel = Literal["left", "right"]  # which way the side view faces in the ima
 
 
 @dataclass(frozen=True)
+class Landmarks:
+    """A panel's 133 COCO-WholeBody keypoints (17 body, 6 feet, 68 face, 42 hands), in the
+    panel's own pixels, with the model's score for each."""
+
+    points: np.ndarray  # (133, 2) x, y
+    scores: np.ndarray  # (133,)
+
+
+@dataclass(frozen=True)
 class Views:
-    """A character sheet's three full-body views, each an RGBA crop of its own figure."""
+    """A character sheet's three full-body views, each an RGBA crop of its own figure, and
+    the front and side panels' landmarks when they were found."""
 
     front: np.ndarray  # (H, W, 4) uint8
     side: np.ndarray
     rear: np.ndarray
     side_label: SideLabel
+    front_marks: Landmarks | None = None
+    side_marks: Landmarks | None = None
 
 
 type StepCallback = Callable[[int, int], None]  # (steps done, steps in all)
@@ -158,6 +170,22 @@ class Segmenter(Protocol):
 class Classifier(Protocol):
     def is_body(self, crops: list[np.ndarray]) -> list[bool]:
         """For each RGBA crop: is it a full-body view of the character?"""
+        ...
+
+    def release(self) -> None: ...
+
+
+class PersonDetector(Protocol):
+    def boxes(self, bgr: np.ndarray) -> np.ndarray:
+        """(N, 4) x1, y1, x2, y2 boxes of the people in a (H, W, 3) uint8 BGR image."""
+        ...
+
+    def release(self) -> None: ...
+
+
+class PoseEstimator(Protocol):
+    def keypoints(self, bgr: np.ndarray, box: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """(133, 2) keypoints in image pixels and (133,) scores for the person in `box`."""
         ...
 
     def release(self) -> None: ...

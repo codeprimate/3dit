@@ -111,6 +111,36 @@ class FakeClassifier:
         pass
 
 
+class FakePersonDetector:
+    """One person: the whole image."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def boxes(self, bgr: np.ndarray) -> np.ndarray:
+        self.calls += 1
+        h, w = bgr.shape[:2]
+        return np.array([[0.0, 0.0, w, h]])
+
+    def release(self) -> None:
+        pass
+
+
+class FakePoseEstimator:
+    """133 keypoints at the box's center, all scored 0: found, but too weak to use."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def keypoints(self, bgr: np.ndarray, box: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        self.calls += 1
+        center = np.array([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2])
+        return np.tile(center, (133, 1)), np.zeros(133)
+
+    def release(self) -> None:
+        pass
+
+
 def figure_mesh():
     """A standing capsule, +Y up, with a nose toward +Z: what the shape model would give."""
     import trimesh
@@ -220,6 +250,8 @@ class Cli:
             "segment": FakeSegmenter(),
             "classify": FakeClassifier(),
             "shape": FakeShapePredictor(),
+            "person": FakePersonDetector(),
+            "landmarks": FakePoseEstimator(),
             "pose": FakePose(),
         }
         self.sheet_factory_calls: list[str] = []

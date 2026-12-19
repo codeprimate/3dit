@@ -149,6 +149,25 @@ def add_missed_shapes(alpha: np.ndarray, plain: np.ndarray) -> np.ndarray:
     return out
 
 
+def drop_open_background(alpha: np.ndarray, pixels: np.ndarray) -> np.ndarray:
+    """The mask without background-colored pixels that reach the frame through others like
+    them: the gaps u2net fills between an arm and the body, and the rim it leaves along an
+    outline. Projected onto the mesh they paint white streaks. An enclosed light area (a
+    white shirt inside a coat) stays.
+    """
+    from scipy import ndimage
+
+    background = _background_color(pixels)
+    if background is None:
+        return alpha
+    near = np.abs(pixels.astype(np.int16) - background).max(axis=2) <= C.SHEET_BACKGROUND_DIFF
+    labels, _n = ndimage.label(near)
+    frame = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
+    out = alpha.copy()
+    out[np.isin(labels, frame[frame > 0])] = 0
+    return out
+
+
 def looks_like_sheet(pixels: np.ndarray, alpha: np.ndarray | None = None) -> bool:
     """Cheap first test, no model: at least three separate figures on a plain background."""
     if alpha is not None:

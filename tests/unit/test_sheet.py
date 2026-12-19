@@ -132,3 +132,19 @@ def test_missed_shapes_are_added_but_shadows_are_not():
     assert out[182, 25] == 0 and out[182, 100] == 0  # shadow left out
     assert (out[30:60, 200:230] == 255).all()  # prop added
     assert (out[20:180, 40:80] == 255).all()
+
+
+def test_open_background_leaves_the_mask_but_an_enclosed_white_shirt_stays():
+    """Guards white streaks on the figure from a filled arm gap, and a white shirt erased."""
+    pixels = np.full((200, 300, 3), 250, np.uint8)  # plain near-white background
+    pixels[20:180, 40:140] = (30, 30, 40)  # a dark coat
+    pixels[40:90, 70:110] = (252, 252, 252)  # a white shirt, enclosed by the coat
+    pixels[60:120, 90:95] = (30, 30, 40)  # a seam across the shirt, still enclosed
+    pixels[20:180, 140:150] = (248, 249, 250)  # the gap between body and arm
+    pixels[20:180, 150:170] = (30, 30, 40)  # the arm
+    alpha = np.zeros((200, 300), np.uint8)
+    alpha[20:180, 40:170] = 255  # u2net fills the gap
+    out = sheet.drop_open_background(alpha, pixels)
+    assert (out[20:180, 140:150] == 0).all()  # gap dropped
+    assert (out[40:90, 70:110] == 255).all()  # shirt kept
+    assert (out[20:180, 40:140] == 255).all() and (out[20:180, 150:170] == 255).all()

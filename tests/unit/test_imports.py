@@ -16,6 +16,8 @@ LIGHT_MODULES = [
     "threedit.imaging",
     "threedit.scene",
     "threedit.models",
+    "threedit.landmarks",
+    "threedit.warp",
     "threedit.encode",
 ]
 HEAVY_MODULES = [

@@ -78,6 +78,15 @@ def verify_onnx(path: Path) -> None:
     onnxruntime.InferenceSession(str(path), providers=["CPUExecutionProvider"])
 
 
+def verify_onnx_zip(path: Path) -> None:
+    """Open the one .onnx inside the zip in onnxruntime."""
+    import onnxruntime
+
+    from threedit.landmarks import onnx_in_zip
+
+    onnxruntime.InferenceSession(onnx_in_zip(path), providers=["CPUExecutionProvider"])
+
+
 def registry(dir: Path) -> dict[str, ModelCache]:  # noqa: A002 - the cache's own name
     """Every model 3dit can download, by kind (C.MODEL_USES). All share one folder."""
     return {
@@ -94,6 +103,12 @@ def registry(dir: Path) -> dict[str, ModelCache]:  # noqa: A002 - the cache's ow
             C.CLASSIFY_MODEL_NAME,
             verify_clip_weights,
             C.CLASSIFY_MODEL_SHA256,
+        ),
+        "person": ModelCache(
+            dir, C.PERSON_MODEL_URL, C.PERSON_MODEL_NAME, verify_onnx_zip, C.PERSON_MODEL_SHA256
+        ),
+        "landmarks": ModelCache(
+            dir, C.LANDMARK_MODEL_URL, C.LANDMARK_MODEL_NAME, verify_onnx, C.LANDMARK_MODEL_SHA256
         ),
         "pose": ModelCache(
             dir,

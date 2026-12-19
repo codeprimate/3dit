@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     import trimesh
 
     from threedit.contracts import Scene
+    from threedit.warp import LookupWarp
 
 AZIMUTH = {"front": 0.0, "left": 90.0, "back": 180.0, "right": 270.0}
 OPPOSITE: dict[SideLabel, SideLabel] = {"left": "right", "right": "left"}
@@ -138,13 +139,14 @@ def row_warp(u: np.ndarray, v: np.ndarray, alpha: np.ndarray) -> RowWarp | None:
 
 @dataclass(frozen=True)
 class Registration:
-    """Where a panel's camera was: its turn around the figure, the 2D fit, and the
-    per-row stretch that refines it."""
+    """Where a panel's camera was: its turn around the figure, the 2D fit, the per-row
+    stretch that refines it, and the landmark warp that moves its face (warp.py)."""
 
     azimuth: float
     fit: Fit  # in the panel's own pixels
     iou: float
     warp: RowWarp | None = None
+    lookup: LookupWarp | None = None
 
     def apply(self, xy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         u, v = self.fit.apply(xy)
@@ -256,6 +258,16 @@ def register_views(points: np.ndarray, views: Views) -> tuple[SideLabel, dict[st
     }
 
 
+def register_surface(points: np.ndarray, views: Views) -> tuple[SideLabel, dict[str, Registration]]:
+    """register_views on an even subset of the points (as good a fit, far faster), then
+    the landmark warp from all of them (warp.py)."""
+    from threedit import warp
+
+    step = max(1, len(points) // C.SHEET_REGISTER_POINTS)
+    side, cameras = register_views(points[::step], views)
+    return side, warp.attach(points, views, side, cameras)
+
+
 def side_facing(mesh: trimesh.Trimesh, side_alpha: np.ndarray, guess: SideLabel) -> SideLabel:
     """Which side the side panel shows; see register_views."""
     points, _normals, _spacing = sample(mesh, 60_000)
@@ -290,10 +302,12 @@ def project(
     azimuth: float,
     f: Fit | None,
     warp: RowWarp | None = None,
+    lookup: LookupWarp | None = None,
 ) -> Projection:
     """Look up each point in a panel (uint8 RGBA) from a camera at `azimuth`, through the 2D
     fit `f` (else a bounding-box fit). Hidden points, points outside the eroded mask and
-    points turned away get no weight; trust fades in from the mask's edge."""
+    points turned away get no weight; trust fades in from the mask's edge. A `lookup` moves
+    where each point reads the panel; which points are hidden stays the surface's own."""
     from scipy import ndimage
 
     img = rgba.astype(np.float32) / 255
@@ -321,6 +335,9 @@ def project(
     core = ndimage.binary_erosion(alpha, iterations=erode)
     ramp = max(1.0, C.SHEET_EDGE_RAMP * f.scale * height)
     inner = np.clip(ndimage.distance_transform_edt(core) / ramp, 0.0, 1.0)
+    if lookup is not None:
+        lu, lv = lookup.apply(u, v, inside)
+        ui, vi = np.round(lu).astype(int), np.round(lv).astype(int)
     uc, vc = np.clip(ui, 0, w - 1), np.clip(vi, 0, h - 1)
     facing = np.clip(normals @ (R.T @ np.array([0, 0, 1.0])), 0, None)
     ok = visible & core[vc, uc] & (facing > 0.05)
@@ -334,19 +351,26 @@ def color_points(
     views: Views,
     side: SideLabel,
     cameras: dict[str, Registration] | None = None,
+    without: str | None = None,
 ) -> np.ndarray:
     """Linear RGB per point: a facing²-weighted blend of the views that see it, each
     through its registered 2D fit (else a bounding-box fit). The mirrored side view only
-    fills what no real view reaches: blended in, its misplaced face lands in the hair."""
-    from scipy.spatial import cKDTree
+    fills what no real view reaches: blended in, its misplaced face lands in the hair.
 
+    `without` leaves one view out ("front", "back" or the seen side, which takes its
+    mirror with it), so the score can ask how well the rest predict it."""
     acc = np.zeros((len(points), 3))
     wsum = np.zeros(len(points))
     mirror = None
     for view, rgba, trust in _panels_u8(views, side):
+        source = side if trust < 1.0 else view  # the mirror is the side panel's pixels
+        if source == without:
+            continue
         camera = cameras.get(view) if cameras else None
         if camera:
-            proj = project(points, normals, rgba, camera.azimuth, camera.fit, camera.warp)
+            proj = project(
+                points, normals, rgba, camera.azimuth, camera.fit, camera.warp, camera.lookup
+            )
         else:
             proj = project(points, normals, rgba, AZIMUTH[view], None)
         if trust < 1.0:
@@ -355,17 +379,39 @@ def color_points(
         acc += proj.weight[:, None] * proj.rgb
         wsum += proj.weight
     if mirror is not None:
-        fill = (wsum < C.SHEET_FILL_BELOW) * mirror.weight
+        # fades in as the real views fade out, so no seam where it takes over
+        fill = np.clip(1.0 - wsum / C.SHEET_MIRROR_FADE, 0.0, 1.0) * mirror.weight
         acc += fill[:, None] * mirror.rgb
         wsum += fill
 
-    colored = wsum > 1e-9
+    trust = C.SHEET_FILL_TRUST
+    known = wsum >= trust
     colors = np.zeros((len(points), 3))
-    colors[colored] = acc[colored] / wsum[colored, None]
-    if colored.any() and (~colored).any():
-        _, nn = cKDTree(points[colored]).query(points[~colored], k=4)
-        colors[~colored] = colors[colored][nn].mean(axis=1)
+    colors[known] = acc[known] / wsum[known, None]
+    weak = ~known
+    if known.any() and weak.any():
+        prior = _surface_fill(points, normals, known, colors[known], weak)
+        # a weak sample (grazing, at a mask edge) counts for what it is worth, the fill for the rest
+        colors[weak] = (acc[weak] + (trust - wsum[weak])[:, None] * prior) / trust
+    elif weak.any():
+        colored = wsum > 1e-9
+        colors[colored] = acc[colored] / wsum[colored, None]
     return np.clip(colors, 0.0, 1.0)
+
+
+def _surface_fill(
+    points: np.ndarray, normals: np.ndarray, known: np.ndarray, colors: np.ndarray, want: np.ndarray
+) -> np.ndarray:
+    """Colors for the `want` points from nearby `known` ones that face the same way, so a
+    hidden hip takes the hip's color, not the arm's beside it (else the nearest at all)."""
+    from scipy.spatial import cKDTree
+
+    dist, nn = cKDTree(points[known]).query(points[want], k=C.SHEET_FILL_NEIGHBORS)
+    agree = np.einsum("nkd,nd->nk", normals[known][nn], normals[want])
+    w = np.clip(agree, 0.0, None) ** 2 / (dist + 1e-6)
+    alone = w.sum(axis=1) <= 0
+    w[alone] = 1.0 / (dist[alone] + 1e-6)
+    return np.einsum("nk,nkc->nc", w, colors[nn]) / w.sum(axis=1)[:, None]
 
 
 def _panels_u8(views: Views, side: SideLabel) -> list[tuple[str, np.ndarray, float]]:
@@ -488,8 +534,7 @@ def place(points: np.ndarray, normals: np.ndarray, colors: np.ndarray, spacing: 
 def build(mesh: trimesh.Trimesh, views: Views) -> tuple[Placed, SideLabel]:
     """The scene's Gaussians, and which side the side view turned out to show."""
     points, normals, spacing = sample(mesh, C.SHEET_POINTS)
-    step = max(1, len(points) // C.SHEET_REGISTER_POINTS)
-    side, cameras = register_views(points[::step], views)
+    side, cameras = register_surface(points, views)
     colors = color_points(points, normals, views, side, cameras)
     return place(points, normals, colors, spacing), side
 

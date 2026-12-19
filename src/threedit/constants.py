@@ -86,6 +86,28 @@ CLASSIFY_PROMPTS = (
     "a drawing of a single object, weapon or accessory",
 )
 CLASSIFY_BODY_PROMPTS = 3
+# Landmarks (landmarks.py): a person box from YOLOX-l trained on HumanArt (it finds drawn
+# characters too), then DWPose-l's 133 whole-body keypoints. SHA-256s computed on download
+# (2026-12-18); OpenMMLab ships the detector zipped, and 3dit reads the .onnx from the zip.
+PERSON_MODEL_NAME = "yolox_l_8xb8-300e_humanart-ce1d7a62.zip"
+PERSON_MODEL_URL = (
+    "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/" + PERSON_MODEL_NAME
+)
+PERSON_MODEL_SHA256 = "b29fe563793067636d9d0a31a5931e45fb39201e46a89f8e4c946b5ba6d05bb5"
+LANDMARK_MODEL_NAME = "dw-ll_ucoco_384.onnx"
+LANDMARK_MODEL_URL = (
+    "https://huggingface.co/yzd-v/DWPose/resolve/1a7144101628d69ee7a3768d1ee3a094070dc388/"
+    + LANDMARK_MODEL_NAME
+)
+LANDMARK_MODEL_SHA256 = "724f4ff2439ed61afb86fb8a1951ec39c6220682803b4a8bd4f598cd913b1843"
+PERSON_INPUT_SIZE = 640
+PERSON_MIN_SCORE = 0.3  # rtmlib's cut for a detector with NMS built in
+POSE_INPUT_SIZE = (288, 384)  # width, height
+POSE_BOX_PADDING = 1.25
+POSE_MEAN = (123.675, 116.28, 103.53)  # applied to B, G, R in that order, as rtmlib does
+POSE_STD = (58.395, 57.12, 57.375)
+POSE_SIMCC_SPLIT = 2.0
+SHEET_LANDMARK_PAD = 0.15  # white border around a panel, of its long side, before detection
 SEGMENT_MODEL_NAME = "u2net.onnx"
 SEGMENT_MODEL_URL = "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2net.onnx"
 SEGMENT_MODEL_SHA256 = "8d10d2f3bb75ae3b6d527c77944fc5e7dcd94b29809d47a739a7a728a912b491"
@@ -130,6 +152,7 @@ SHEET_MIN_FIGURES = 3  # front, side, rear
 SHEET_JOIN_FRACTION = 0.01  # of the short side: gaps this small join pieces (a cape, a held prop)
 SHEET_SPECK_FRACTION = 0.005  # of the area: smaller components are noise
 SHEET_ALPHA_CUTOFF = 127
+SHEET_BACKGROUND_DIFF = 20  # this close to the background color and joined to the frame: background
 SHEET_MISSED_OVERLAP = 0.05  # a background-mask shape u2net covers less than this is a missed extra
 SHEET_LINE_MAX_THICKNESS = 0.005  # of the short side: guide lines are thinner than this
 SHEET_LINE_MIN_LENGTH = 0.15  # of the width (or height): a row's thin pixels, in all, on a line
@@ -164,7 +187,9 @@ SHEET_MIRROR_TRUST = 0.5  # marks the mirrored side view in the panel list (fill
 SHEET_FACING_MARGIN = 0.03  # silhouette IoU gap needed to overrule the toes test
 SHEET_SILHOUETTE_PX = 256  # height of the raster registration compares
 SHEET_FACING_POWER = 2  # a view's weight on a point: facing to this power
-SHEET_FILL_BELOW = 0.05  # the mirrored side paints points the real views weigh less than this
+SHEET_FILL_TRUST = 0.05  # a point the views weigh less than this leans on its neighbors
+SHEET_FILL_NEIGHBORS = 16  # known points a hidden one looks at
+SHEET_MIRROR_FADE = 0.3  # the mirrored side fades out as the real views' weight nears this
 SHEET_SCALE_SEARCH = (0.9, 1.1)
 SHEET_WARP_BANDS = 160  # row bands the outline warp lines up
 SHEET_WARP_GAIN = (0.8, 1.25)  # how far a band may stretch
@@ -176,7 +201,28 @@ SHEET_DISC_RADIUS = 0.9  # x sample spacing
 SHEET_DISC_THICKNESS = 0.12
 SHEET_OPACITY = 0.98
 SHEET_KIND_COMMENT = "threedit-scene-kind"
-SHEET_PIPELINE_VERSION = 2
+# The landmark warp (warp.py). Fractions are of the figure's height in the panel.
+SHEET_LANDMARK_MIN_SCORE = 0.3  # a landmark the model scores lower is not used
+SHEET_WARP_EAR = False  # ear pairs: on the test sheets they dragged hair over the ear
+SHEET_WARP_JAW = False  # jaw pairs: they dragged a wedge of hair down the back of the head
+# A larger shift means a drawn style, left unwarped. Test sheets: photoreal 1.3-2%, anime 3.5%+.
+SHEET_WARP_MAX_SHIFT = 0.0275
+SHEET_WARP_LIMIT = 0.05  # the most any lookup moves
+SHEET_WARP_REACH_PX = 2.0  # a landmark's surface point lies within this of its pixel
+SHEET_WARP_DEPTH_TOLERANCE = 0.01  # of the height: what still counts as seen, not hidden
+SHEET_WARP_OUTLINE_POINTS = 40  # zero-shift anchors along the panel's outline
+SHEET_WARP_ANCHOR_CLEARANCE = 0.02  # outline anchors keep this clear of a moving landmark
+SHEET_WARP_BODY_GRID = 0.05  # zero-shift anchors this far apart, from the shoulders down
+SHEET_WARP_SMOOTHING = 1.0  # the thin-plate spline's smoothing
+SHEET_PIPELINE_VERSION = 5
+SCORE_WRONG_DELTA_E = 10.0  # bin/score-sheet: a point this far off the panel is plainly wrong
+# bin/score-sheet --contact (contact.py)
+CONTACT_ANGLES = 8  # views around the figure, from the front
+CONTACT_CELL_PX = 240  # each cell's width
+CONTACT_HEAD_FRACTION = 0.2  # of the figure's height, from the top: the close-up
+CONTACT_LABEL_PX = 110  # the row-label gutter
+CONTACT_LINE_PX = 18  # a text line
+CONTACT_SUFFIX = "-contact.png"  # written beside the image
 # Rig (rig.py). Lengths marked h are fractions of the figure's height.
 RIG_VIEWS = 12  # azimuths, evenly spaced from the front
 RIG_RENDER_H = 768  # px, each detection render's height
@@ -225,6 +271,8 @@ SHEET_MODEL_TEXT = {
     "shape": "shape model",
     "segment": "background model",
     "classify": "view classifier",
+    "person": "person detector",
+    "landmarks": "landmark model",
     "pose": "pose model",
 }
 MODEL_USES = {
@@ -232,6 +280,8 @@ MODEL_USES = {
     "shape": "sheets",
     "segment": "sheets",
     "classify": "sheets",
+    "person": "sheets",
+    "landmarks": "sheets",
     "pose": "sheets",
 }
 SAFETENSORS_HEADER_MAX_BYTES = 100 << 20  # the format's own limit
