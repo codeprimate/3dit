@@ -206,18 +206,18 @@ Phases 1–3 touch only new files plus the registry, so they can start before th
 - **Testing Strategy**: `bin/test`, plus the one-time measurement.
 - **Rollback Plan**: new code only.
 
-## Phase 4: Rigged scenes - 📋 Planned
+## Phase 4: Rigged scenes - ✅ Completed
 *Incremental Goal: a new sheet run writes a `.ply` with `joint` and `skin` elements. The row note says `rigged`, or `--verbose` says why not.*
 
-### Task 4.1: Rebase and expose what the rig needs - 📋 Planned
+### Task 4.1: Rebase and expose what the rig needs - ✅ Completed
 *Spec Reference: Implementation Strategy (Rig from the mesh), Dependencies & Integration*
 
-- [ ] 4.1.1 **Rebase onto the landed surface work** - 📋 Planned
+- [x] 4.1.1 **Rebase onto the landed surface work** - ✅ Completed
   - *Consider*: `surface.build(mesh, views)` returns `(Placed, side)` after that work, and `sheet.add_missed_shapes` may add splats from no face. Read the landed code before editing. Don't work from this plan's memory of it.
   - *Files*: none until rebased.
   - *Risk*: the owner's branch is still moving. Start Phase 4 only once it is merged into `main`.
 
-- [ ] 4.1.2 **Keep sample faces and the scene transform** - 📋 Planned
+- [x] 4.1.2 **Keep sample faces and the scene transform** - ✅ Completed
   - *Consider*:
     - `sample` already gets `faces` from trimesh and drops them. Return them as a fourth value.
     - `Placed` gains `transform: tuple[np.ndarray, float, float]` (center, scale, depth), so joints go through the same map as the means.
@@ -226,10 +226,10 @@ Phases 1–3 touch only new files plus the registry, so they can start before th
   - **Testing Strategy**:
     - **Unit Testing**: `place` applied to a joint equals the transform applied by hand; `sample`'s faces contain their points.
 
-### Task 4.2: Rig elements in the `.ply` - 📋 Planned
+### Task 4.2: Rig elements in the `.ply` - ✅ Completed
 *Spec Reference: Storage*
 
-- [ ] 4.2.1 **Write and read `joint` and `skin`** - 📋 Planned
+- [x] 4.2.1 **Write and read `joint` and `skin`** - ✅ Completed
   - *Hint*: `save_scene` already edits SHARP's returned `PlyData` before writing (`scene.py`).
   - *Consider*:
     - Append two `PlyElement`s and the comment `threedit-rig 1` to that `PlyData` before `plydata.write(part)`.
@@ -244,10 +244,10 @@ Phases 1–3 touch only new files plus the registry, so they can start before th
       - an unrigged `.ply` reads as None;
       - `threedit-rig 2` reads as None.
 
-### Task 4.3: The rig stage in the CLI - 📋 Planned
+### Task 4.3: The rig stage in the CLI - ✅ Completed
 *Spec Reference: Rigging is an enhancement, Edge Cases, Affected Components (cli.py)*
 
-- [ ] 4.3.1 **Run the rig after color** - 📋 Planned
+- [x] 4.3.1 **Run the rig after color** - ✅ Completed
   - *Hint*: `sheet_for` in `cli.py`; stages in `C.SHEET_STAGES`; tools through `get_tool(kind, name)` and the factory.
   - *Consider*:
     - Add `("rig", "rig the figure", 15.0)` to `SHEET_STAGES`, after color.
@@ -268,18 +268,18 @@ Phases 1–3 touch only new files plus the registry, so they can start before th
       - a video run on a rigged scene renders as before (videos ignore the rig).
     - **Integration Testing** (`tests/sheet/`): one real run on a synthetic sheet; a rig ships and the gate passes.
 
-### Phase 4 Validation - 📋 Planned
+### Phase 4 Validation - ✅ Completed
 - **Acceptance Criteria**: Honey and Superman each write a rigged `.ply` (checked by hand, files kept out of the repo); a non-humanoid synthetic sheet writes an unrigged one with exit 0.
 - **Testing Strategy**: `bin/test`, `bin/test sheet`, two manual runs.
 - **Rollback Plan**: drop the `rig` stage from `sheet_for`. Scenes are exactly as before, and rigged `.ply` files still load as plain scenes.
 
-## Phase 5: A page that breathes - 📋 Planned
+## Phase 5: A page that breathes - ✅ Completed
 *Incremental Goal: a rigged sheet's page breathes and turns its head toward the camera. Unrigged pages are unchanged.*
 
-### Task 5.1: Page payload - 📋 Planned
+### Task 5.1: Page payload - ✅ Completed
 *Spec Reference: The page*
 
-- [ ] 5.1.1 **Carry the rig in the page** - 📋 Planned
+- [x] 5.1.1 **Carry the rig in the page** - ✅ Completed
   - *Hint*: `page.build` already writes `<script id="scene">` and `<script id="splats">`.
   - *Consider*:
     - `build(..., rig: Rig | None = None)`.
@@ -293,10 +293,10 @@ Phases 1–3 touch only new files plus the registry, so they can start before th
       - an unrigged one has neither and is byte-identical to before for the same input (spec criterion);
       - a `.ply` input's page carries its rig.
 
-### Task 5.2: Skinning and procedural motion in the viewer - 📋 Planned
+### Task 5.2: Skinning and procedural motion in the viewer - ✅ Completed
 *Spec Reference: The page, Motion (Idle, Look), Deep dive*
 
-- [ ] 5.2.1 **Bone tree and Spark skinning** - 📋 Planned
+- [x] 5.2.1 **Bone tree and Spark skinning** - ✅ Completed
   - *Consider*:
     - Import `SplatSkinning` from the vendored Spark.
     - After `mesh.initialized`, decompress the skin (`DecompressionStream("gzip")`), copy it into `skinning.skinData`, and mark the texture for update. Make no per-splat calls.
@@ -307,7 +307,7 @@ Phases 1–3 touch only new files plus the registry, so they can start before th
     - Any error here is logged to the console, and the still figure stays.
   - *Files*: `src/threedit/viewer/viewer.js`
 
-- [ ] 5.2.2 **Idle, Look and the clock** - 📋 Planned
+- [x] 5.2.2 **Idle, Look and the clock** - ✅ Completed
   - *Consider*:
     - The clock steps at most 0.1 s per frame.
     - Idle: spine and chest a few degrees on a 4 s cycle, plus pelvis sway with a counter-rotated spine.
@@ -315,7 +315,7 @@ Phases 1–3 touch only new files plus the registry, so they can start before th
     - Layer order: mixer (Phase 6), then Idle, then Look.
   - *Files*: `src/threedit/viewer/viewer.js`, `src/threedit/constants.py` only if the page reads any of these from the scene JSON (prefer constants in `viewer.js`)
 
-- [ ] 5.2.3 **`#skeleton` overlay** - 📋 Planned
+- [x] 5.2.3 **`#skeleton` overlay** - ✅ Completed
   - *Consider*: `THREE.SkeletonHelper` on the bone tree, depth test off, added only when `location.hash === "#skeleton"`.
   - *Files*: `src/threedit/viewer/viewer.js`
   - **Testing Strategy** (Task 5.2):
@@ -328,18 +328,18 @@ Phases 1–3 touch only new files plus the registry, so they can start before th
     - **Frame rate, once**: at 1440 px during Idle and Look, with the window in view. Record it. Phase 6 repeats this during a clip, which is the spec's 60 fps criterion.
     - **Unit Testing**: none for JS. The repo has no JS test runner, and adding one is out of scope.
 
-### Phase 5 Validation - 📋 Planned
+### Phase 5 Validation - ✅ Completed
 - **Acceptance Criteria**: spec criteria on breathing, Look, hair, the clock and byte-identical unrigged pages.
 - **Testing Strategy**: `bin/test`, plus the manual browser check.
 - **Rollback Plan**: `page.build` without `rig` restores today's pages exactly.
 
-## Phase 6: Poses and clips - 📋 Planned
+## Phase 6: Poses and clips - ✅ Completed
 *Incremental Goal: the Motion panel plays four poses and two clips on any rigged sheet.*
 
-### Task 6.1: Retargeting and poses - 📋 Planned
+### Task 6.1: Retargeting and poses - ✅ Completed
 *Spec Reference: Motion (Poses), Retargeting*
 
-- [ ] 6.1.1 **One retargeting function** - 📋 Planned
+- [x] 6.1.1 **One retargeting function** - ✅ Completed
   - *Consider*:
     - Motion format: `{fps, frames: [{limbs: {bone: [x, y, z]}, torso: {bone: [qx, qy, qz, qw]}}]}`. A pose is one frame.
     - Limb directions are in the pelvis frame: +Y up, +Z forward, +X the character's left. Convert to the PLY frame with `diag(1, −1, −1)`.
@@ -348,7 +348,7 @@ Phases 1–3 touch only new files plus the registry, so they can start before th
     - Output is `THREE.AnimationClip` quaternion tracks, so poses and clips share the mixer.
   - *Files*: `src/threedit/viewer/viewer.js`
 
-- [ ] 6.1.2 **Author four poses** - 📋 Planned
+- [x] 6.1.2 **Author four poses** - ✅ Completed
   - *Consider*:
     - Wave, hands on hips, look back, contrapposto.
     - Keep the shoulders within about 60° of rest.
@@ -356,10 +356,10 @@ Phases 1–3 touch only new files plus the registry, so they can start before th
     - Ease in and out over 0.6 s with mixer crossfades.
   - *Files*: `src/threedit/viewer/motions/poses.json`, `src/threedit/page.py` (inline the motion files)
 
-### Task 6.2: Clips - 📋 Planned
+### Task 6.2: Clips - ✅ Completed
 *Spec Reference: Motion (Clips), Licenses*
 
-- [ ] 6.2.1 **Pick sources and write the converter** - 📋 Planned
+- [x] 6.2.1 **Pick sources and write the converter** - ✅ Completed
   - *Consider*:
     - Walk in place and one idle variation, from CMU (free for any use) or a CC BY source. Confirm the terms before converting.
     - `tests/fixtures/make_motions.py` parses BVH (plain text, about 80 lines), runs forward kinematics, maps the source skeleton to the 22 joints, removes root translation, resamples to 30 fps, and writes the motion format.
@@ -369,14 +369,14 @@ Phases 1–3 touch only new files plus the registry, so they can start before th
   - **Testing Strategy**:
     - **Unit Testing**: a tiny hand-written BVH converts to the expected directions.
 
-- [ ] 6.2.2 **Hide the walk where legs are hidden** - 📋 Planned
+- [x] 6.2.2 **Hide the walk where legs are hidden** - ✅ Completed
   - *Consider*: the rig records the mean detection score of the leg joints. Below a threshold (`RIG_LEG_SCORE`), `rig.hide = ["walk"]` in the page JSON. Store it in the `joint` element's header comment or as a scene-level comment. Pick the simpler one when implementing.
   - *Files*: `src/threedit/rig.py`, `src/threedit/scene.py`, `src/threedit/page.py`, `src/threedit/viewer/viewer.js`
 
-### Task 6.3: Interface - 📋 Planned
+### Task 6.3: Interface - ✅ Completed
 *Spec Reference: Interface*
 
-- [ ] 6.3.1 **Motion section and keys** - 📋 Planned
+- [x] 6.3.1 **Motion section and keys** - ✅ Completed
   - *Consider*:
     - Follow draft A of the Motion panel mockups (spec: Interface). Markup goes in `index.html`, between View and Controls, hidden by default and shown only with a rig.
     - Still/Idle reuse the `.segmented` style. Pose and clip buttons are a new `.chip` style: `--raised` fill, `--line` border, `--active` when pressed, two columns, at least 32 px tall, wrapping to two lines when a name is long ("Hands on hips").
@@ -389,38 +389,38 @@ Phases 1–3 touch only new files plus the registry, so they can start before th
     - **Integration Testing**: `test_cli_html.py` checks that the Motion section's markup exists and is hidden by default, and that an unrigged page's Controls list is unchanged.
     - **Manual**: every pose and clip on both test sheets, arms clear of the torso (spec criterion).
 
-### Phase 6 Validation - 📋 Planned
+### Phase 6 Validation - ✅ Completed
 - **Acceptance Criteria**: spec criteria on poses and clips; Superman's page hides the walk if his leg scores fall below the threshold.
 - **Testing Strategy**: `bin/test`, then a manual browser pass.
 - **Rollback Plan**: remove the motion files and the panel. Idle and Look stay.
 
-## Phase 7: Hardening and docs - 📋 Planned
+## Phase 7: Hardening and docs - ✅ Completed
 *Incremental Goal: thresholds set from evidence, timings recorded, docs current.*
 
-### Task 7.1: Gate thresholds from more sheets - 📋 Planned
+### Task 7.1: Gate thresholds from more sheets - ✅ Completed
 *Spec Reference: Investigation Requirements (Gate thresholds)*
 
-- [ ] 7.1.1 **Run the rig on more sheets** - 📋 Planned
+- [x] 7.1.1 **Run the rig on more sheets** - ✅ Completed
   - *Consider*: at least four more sheets the owner supplies, including one that should fail (a creature or a robot). Record each check's margin. Adjust the constants only if a correct rig fails or a wrong one passes.
   - *Files*: `src/threedit/constants.py` (only if adjusted)
 
-### Task 7.2: Documentation and licenses - 📋 Planned
+### Task 7.2: Documentation and licenses - ✅ Completed
 *Spec Reference: Affected Components (docs), Licenses*
 
-- [ ] 7.2.1 **Update the docs** - 📋 Planned
+- [x] 7.2.1 **Update the docs** - ✅ Completed
   - *Files*:
     - `docs/architecture.md`: the pipeline diagram with the rig stage, a rig section, and timings for the rig and the weight solve.
     - `docs/development.md`: the code map (`rig.py`, `pose.py`, `motions/`), the model list, `make_motions.py`.
     - `README.md`: one line saying sheet pages move.
     - The third-party license list: RTMPose (Apache-2.0) and the clip sources.
 
-### Task 7.3: Acceptance pass - 📋 Planned
+### Task 7.3: Acceptance pass - ✅ Completed
 *Spec Reference: Acceptance Criteria*
 
-- [ ] 7.3.1 **Walk every spec criterion** - 📋 Planned
+- [x] 7.3.1 **Walk every spec criterion** - ✅ Completed
   - *Consider*: tick each criterion with how it was checked (test name or manual step). Note in this plan's execution notes anything that didn't meet its number.
 
-### Phase 7 Validation - 📋 Planned
+### Phase 7 Validation - ✅ Completed
 - **Acceptance Criteria**: every spec criterion ticked.
 - **Testing Strategy**: `bin/test all`, `bin/test sheet`, `bin/lint`, `bin/audit`.
 - **Rollback Plan**: docs only.
@@ -488,6 +488,59 @@ Phases 1–3 touch only new files plus the registry, so they can start before th
 - Honey's four-bone skin gzips to 3.36 MB (about 4.5 MB as base64). The spec's page-size line is updated.
 - Browser check on Honey's real scene: the hair follows a 40° head turn, the sleeve stretches smoothly on a 60° arm raise, and the hoodie's V-neck opens a crack at that raise. Poses stay within about 60° at the shoulder (spec), so the crack marks the limit, not a bug.
 - An edit script once matched an empty slice and filled `rig.py` with copies of the new text. It was recovered exactly by removing them. Edit scripts now assert a non-empty match.
+
+**Phase 4 (2026-12-18).**
+- No rebase was needed: main's surface work was merged before Phase 1.
+- `surface.sample` is unchanged. The rig needs no face indices, because splats take weights from the solve mesh's nearest vertices. `Placed` instead gains `center` and `scale` (defaulted, so other callers are untouched), `from_mesh`/`to_mesh` and `mesh_normals()`. `rig.rig_scene(mesh, placed, detect)` runs the whole rig on a placed scene and returns joints in the scene's frame.
+- `Rig` lives in `contracts.py`, and `scene.save_scene(..., rig=)` and `scene.read_rig()` write and read it.
+- New sheet stage `rig` (10 s typical), after color. The scene is saved at the end of that stage. The row note gains `· rigged`, and a gate failure logs `<name>: not rigged: <reason>` at debug.
+- `FakePose` in `tests/fakes.py` projects keypoints that sit inside `figure_mesh()`'s capsule, so CLI tests rig for real on the fake mesh. `FakePose(scatter=True)` fails the gate.
+- Real run on a copy of Honey's sheet: `sheet · side faces right · rigged`, 3m02s end to end with the first pose-model load, and a 38.4 MB `.ply` (33.6 MB unrigged). Joints land in the scene's frame inside the splats' bounds.
+- The `tests/sheet/` end-to-end test was not extended. Its synthetic sheet is a drawn stick figure, and whether RTMPose rigs it says little. The real sheets are the check.
+
+**Phase 5 (2026-12-18).**
+- `page.rig_doc` and `page.skin_bytes` build the payload. `write_page` reads the rig from the `.ply` for sheets, so a `.ply` input keeps its rig. The page tests sit in `tests/cli/test_cli_sheets.py`, since only sheets have rigs. Photo pages and unrigged sheets carry no rig. They are not byte-identical to before, because the viewer code they inline changed.
+- The motion library JSON waits for Phase 6, which uses it.
+- The viewer keeps plain arrays (rest, local turn, composed q and t per joint) instead of a `THREE.Bone` tree. The tree added nothing, because Spark needs deltas from rest, not world transforms. The `#skeleton` overlay is a `LineSegments` drawn in a second pass over the splats, since `SkeletonHelper` needs bones.
+- `THREE.Clock` is deprecated in the vendored three.js, so the clock is `THREE.Timer`, fed the loop's timestamp.
+- Motion constants live in `viewer.js` (`MOTION`). Motion is written in the figure's frame (+Y up, +Z front) and mirrored into SHARP's frame by `bodyTurn`.
+- **Hidden pane trap:** the app's browser pane was hidden, so the page got almost no frames, and the skinned figure looked blank until something forced a frame. A rebuild "fix" was tried and removed. Headless Chromium through the global Playwright install renders it correctly at 60 fps. Browser checks now run there (scripts in the session scratchpad).
+- Checked on Honey and Superman, both rigged end to end (3m02s and 3m07s; 21.1 MB pages, about 4 MB more than before):
+  - breathing on load;
+  - the head follows the camera at 30° and 90°;
+  - long hair stays whole;
+  - no jump after 10 s on the original;
+  - `#skeleton` lines up with the figure.
+- At a 90° turn, Look shows more of the side view's eye paint on the hair. That is the existing color limit (architecture: Known limit), made more visible.
+- Frame rate: 60 fps at 1440 × 900 during Idle and Look (headless Chromium, Metal).
+
+**Phase 7 (2026-12-18).**
+- The owner set no time limit, so the spec's "rigging adds no more than 30 s" criterion was dropped. The rig stage measured 7–10 s in 3-minute sheet runs (architecture: Performance).
+- Three more owner sheets (Asta, Lincoln, Mara) all rigged. Gate margins, from the new `--verbose` gate line:
+
+  | Sheet | Worst reprojection error (limit 13.1 px) | Fewest views (need 4) | Worst left/right mismatch (limit 20%) | Leg score (walk needs 0.5) | Rig stage |
+  | --- | --- | --- | --- | --- | --- |
+  | Asta | r_elbow 9.8 px | 10 | 4% | 0.90 | 9.7 s |
+  | Lincoln | r_hip 8.9 px | 8 | 2% | 0.94 | 7.3 s |
+  | Mara | r_hip 8.3 px | 10 | 0% | 0.97 | 7.0 s |
+
+  No constant changed. No creature or robot sheet was at hand: the failing case rests on the synthetic test with scattered detections.
+- Every motion plays on the three new sheets. Wave leaves a thin trail of splats under the raised arm on all five sheets. Asta's sword, held at his side and reaching his foot, tears in every motion: the hand keeps the hilt and the leg keeps the tip. Held props are a limit; the fix would be prop detection, not better weights.
+- `test_a_hand_on_the_thigh_leaves_the_thigh_its_own` guards the hop limit (without it, 35/255 of a thigh's weight follows the hand). `test_a_rerun_reuses_the_scene_and_its_rig_and_loads_no_model` closes the last spec criterion without a test.
+- Owner request during the phase: the page now pans (right-drag, Shift-drag, two fingers) and zooms toward the pointer. The center stays within 0.1 of the depth for photos and 0.27 for sheets. Sheets zoom in to 0.15× (was 0.3×), so a face can fill the view. Checked in headless Chromium: zoom onto Honey's face, orbit around it, pan to the feet, and a long pan stopping with the figure in view.
+
+**Phase 6 (2026-12-18).**
+- No `AnimationMixer`. Each motion is retargeted once at load into per-frame joint turns. The viewer slerps between frames and crossfades over 0.6 s, which keeps one code path with Idle and Look. Poses may hold several keys: Wave swings between two at 2 fps.
+- Look turns only the head during any pose or clip, not only clips: Look back would otherwise fight it.
+- `make_motions.py` writes poses and clips both, so all motion data has one generator. The BVH sources stay out of the repo, and the README says how to fetch them.
+- Clips: Walk (CMU 02_01) and Stand (CMU 77_02). The first idle pick, 77_01 "looking around", turned out to be a crouched "careful actions" take and was dropped. So was 40_10, "wait for bus".
+- Hidden legs: the mean knee and ankle score is below `RIG_LEG_SCORE` (0.5) → `Rig.hide = ("walk",)`, stored as a `threedit-rig-hide walk` comment. Superman scores 0.89 (cape and all), so he keeps the walk.
+- **Weights changed** (the first pose pass tore both sheets):
+  - Each vertex now takes its heat from the bone whose *surface* is nearest. Each segment's radius is the median distance of the vertices nearest it. Before, the side of a broad torso was as near the arm as the spine, and Wave dragged half the torso.
+  - A vertex keeps weight only from bones within `RIG_WEIGHT_HOPS` (2) joints of its source. Superman's hand rests on his thigh and cape, and bone heat leaked hand weight onto both.
+  - Checked in headless Chromium on both sheets, rebuilt with these weights: every pose and clip plays, no arm passes through the torso, and Walk and Stand loop without a jump. 60 fps at 1440 × 900 during the walk on both.
+  - Stand's actor stands wider than the sheets' rest pose, so Superman's cape shows a thin gap between the legs.
+  - Left over: Wave lifts the cape flap behind the shoulder, and Hands on hips opens a short seam at the chest's midline. Splats are rigid and cannot stretch to cover it. The user's "mannequin inside the model" idea (fit a body template, transfer its weights) is the next step if this matters.
 
 ## Sanity check (2026-12-18)
 

@@ -28,8 +28,8 @@ KEYS = {
 TRUE = np.array([KEYS[n] for n in C.HALPE26], float)
 
 
-def _capsules():
-    k = {n: np.array(v, float) for n, v in KEYS.items()}
+def _capsules(keys=KEYS):
+    k = {n: np.array(v, float) for n, v in keys.items()}
     parts = [(k["hip"], k["neck"], 0.14), (k["neck"], np.array([0, 0.68, 0.02]), 0.1)]
     parts.append((np.array([0, 0.68, 0.02]), np.array([0, 0.69, 0.02]), 0.12))  # head
     for s in ("l", "r"):
@@ -44,14 +44,13 @@ def _capsules():
     return parts
 
 
-@pytest.fixture(scope="module")
-def figure() -> trimesh.Trimesh:
+def _surface(keys=KEYS) -> trimesh.Trimesh:
     """One closed surface around the capsules (marching cubes on their distance field)."""
     step = 0.02
     axes = [np.arange(lo, hi, step) for lo, hi in ((-0.6, 0.6), (-1.05, 0.95), (-0.3, 0.35))]
     grid = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1)
     field = np.full(grid.shape[:3], np.inf)
-    for a, b, r in _capsules():
+    for a, b, r in _capsules(keys):
         ab = b - a
         t = np.clip(((grid - a) @ ab) / max(ab @ ab, 1e-12), 0, 1)
         field = np.minimum(field, np.linalg.norm(grid - (a + t[..., None] * ab), axis=-1) - r)
@@ -60,6 +59,16 @@ def figure() -> trimesh.Trimesh:
         verts, faces, _n, _v = marching_cubes(field, 0.0, spacing=(step, step, step))
     verts += [axes[0][0], axes[1][0], axes[2][0]]
     return trimesh.Trimesh(verts, faces[:, ::-1], process=True)
+
+
+@pytest.fixture(scope="module")
+def figure() -> trimesh.Trimesh:
+    return _surface()
+
+
+# Arms hanging close, each hand resting on its thigh: fused into one surface, as sheets often are.
+CLOSE = {**KEYS, "l_elbow": (0.25, 0.15, 0), "r_elbow": (-0.25, 0.15, 0),
+         "l_wrist": (0.21, -0.12, 0), "r_wrist": (-0.21, -0.12, 0)}  # fmt: skip
 
 
 def _detections(cams, noise=0.0, seed=0):
@@ -262,3 +271,14 @@ def test_quantize_keeps_the_largest_four():
     sk = rig.quantize(w)
     assert sk.bones[0].tolist() == rig.COLUMNS[:4].tolist()
     assert int(sk.weights[0].astype(int).sum()) == 255 and sk.weights[0, 0] >= sk.weights[0, 1]
+
+
+def test_a_hand_on_the_thigh_leaves_the_thigh_its_own():
+    """Guards a thigh the hand rests on following the hand, which tears the leg on a wave."""
+    close = _surface(CLOSE)
+    keys = np.array([CLOSE[n] for n in C.HALPE26], float)
+    joints = rig.build(close, keys)
+    thigh = np.array([[0.1, -0.3, 0.074], [-0.1, -0.3, 0.074]])  # front of each thigh
+    sk = rig.skin(close, joints, thigh)
+    arm = [rig.JOINT[f"{s}_{j}"] for s in "lr" for j in ("elbow", "wrist")]
+    assert (np.isin(sk.bones, arm) * sk.weights).sum(axis=1).tolist() == [0, 0]

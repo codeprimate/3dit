@@ -121,6 +121,51 @@ def figure_mesh():
     return trimesh.util.concatenate([body, nose])
 
 
+# Halpe-26 keypoints inside figure_mesh()'s capsule, symmetric left and right.
+FIGURE_KEYPOINTS = {
+    "nose": (0, 0.62, 0.15), "l_eye": (0.04, 0.65, 0.13), "r_eye": (-0.04, 0.65, 0.13),
+    "l_ear": (0.12, 0.62, 0), "r_ear": (-0.12, 0.62, 0),
+    "l_shoulder": (0.13, 0.4, 0), "r_shoulder": (-0.13, 0.4, 0),
+    "l_elbow": (0.13, 0.15, 0), "r_elbow": (-0.13, 0.15, 0),
+    "l_wrist": (0.13, -0.05, 0), "r_wrist": (-0.13, -0.05, 0),
+    "l_hip": (0.08, -0.15, 0), "r_hip": (-0.08, -0.15, 0),
+    "l_knee": (0.08, -0.45, 0), "r_knee": (-0.08, -0.45, 0),
+    "l_ankle": (0.08, -0.72, 0), "r_ankle": (-0.08, -0.72, 0),
+    "head_top": (0, 0.82, 0), "neck": (0, 0.5, 0), "hip": (0, -0.13, 0),
+    "l_big_toe": (0.07, -0.8, 0.1), "r_big_toe": (-0.07, -0.8, 0.1),
+    "l_small_toe": (0.11, -0.8, 0.08), "r_small_toe": (-0.11, -0.8, 0.08),
+    "l_heel": (0.08, -0.82, -0.05), "r_heel": (-0.08, -0.82, -0.05),
+}  # fmt: skip
+
+
+class FakePose:
+    """Projects FIGURE_KEYPOINTS through the rig's cameras for figure_mesh(), in call order.
+    `scatter` returns random points in the box instead: a figure that should not rig."""
+
+    def __init__(self, scatter: bool = False, leg_score: float = 0.9):
+        self.scatter = scatter
+        self.leg_score = leg_score
+        self.calls: list[tuple[float, float, float, float]] = []
+        self._rng = np.random.default_rng(0)
+
+    def detect(self, rgb, box):
+        from threedit import constants as C
+        from threedit import rig
+
+        cams = rig.views(figure_mesh())
+        cam = cams[len(self.calls) % len(cams)]
+        self.calls.append(box)
+        if self.scatter:
+            x0, y0, x1, y1 = box
+            return self._rng.uniform([x0, y0], [x1, y1], (26, 2)), np.full(26, 0.6)
+        points = np.array([FIGURE_KEYPOINTS[n] for n in C.HALPE26], float)
+        scores = np.array([self.leg_score if n in rig.LEG_KEYS else 0.9 for n in C.HALPE26])
+        return cam.project(points), scores
+
+    def release(self) -> None:
+        pass
+
+
 class FakeShapePredictor:
     """Steps through C.SHAPE_STEPS callbacks, then returns `figure_mesh()`.
     `interrupt_at` raises KeyboardInterrupt at that step."""
@@ -175,6 +220,7 @@ class Cli:
             "segment": FakeSegmenter(),
             "classify": FakeClassifier(),
             "shape": FakeShapePredictor(),
+            "pose": FakePose(),
         }
         self.sheet_factory_calls: list[str] = []
         self.capsys = capsys

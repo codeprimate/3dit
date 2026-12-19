@@ -48,7 +48,8 @@ flowchart TD
     V --> H["Hunyuan3D-2mv -fast: 30 steps,<br/>FlashVDM decode, a mesh"]
     H --> F["Facing: silhouette fit at ±90°"]
     F --> O["Color 600k surface points<br/>from the views"]
-    O --> W["Flat Gaussians, saved as sheet.ply"]
+    O --> R["Rig: RTMPose on 12 renders,<br/>22 joints, bone-heat weights"]
+    R --> W["Flat Gaussians and the rig<br/>(if it passes), saved as sheet.ply"]
     W --> S
     S -- html --> X[("full-turn page")]
     S -- mp4, webm --> Y[("360° turntable")]
@@ -58,7 +59,8 @@ flowchart TD
 - **Facing.** The shape model needs to know which way the side view faces. A silhouette test guesses first: toes stick out ahead of the ankles. After shaping, the mesh's silhouette at +90° and −90° is compared with the side view, and the better fit decides. A wrong guess barely changes the shape.
 - **Color.** Hunyuan3D-2mv's texture stage needs CUDA, so 3dit paints the shape itself. Each surface point is projected into each view (orthographic). Each view is fitted to the mesh by a short search over scale and offset that best overlays the mesh's silhouette on the view's mask, starting from aligned centroids so stray hair or a floor shadow can't skew it. Then a per-row stretch lines each band of rows' outer edges up with the mask's, within limits: a sheet's views rarely agree on proportions, and a head drawn less deep than the mesh would put the side view's eye and nose on the mesh's cheek. A point's color blends the views that see it, weighted by how squarely they face it and how far it lies inside the view's mask. A depth test keeps hidden points from taking a view's color, and each mask is eroded so a pale edge halo stays off. The side the sheet does not show takes the side view, mirrored, only where no real view reaches.
 - **Known limit.** Views are placed at exactly 0°, 90° and 180°. A "side" view drawn a little toward three-quarters paints its face slightly onto the hair. Neither outlines nor flat cartoon colors pin the true angle down reliably (both were tried).
-- **Scene.** 600,000 flat discs on the surface, in SHARP's PLY format with a `threedit-scene-kind sheet` comment. The figure is 1.8 units tall, facing the camera; the scene camera frames the whole turn.
+- **Rig.** The colored surface is rendered from 12 sides. RTMPose finds 26 body keypoints in each render, and each keypoint is placed in 3D by least squares, since every camera is exact. The front views fix left and right for the rest. A 22-joint skeleton (head, spine, arms to the hand, legs to the toe) comes from the keypoints, with limb joints moved to the center of the limb's cross-section. Bone-heat weights are solved on a copy of the mesh simplified to 60k faces, and each splat keeps its 4 largest. Each vertex takes its heat from the bone whose surface is nearest: a bone's radius is its median distance to the vertices nearest it. Measured from the axis alone, the side of a broad torso is as near the arm as the spine. A vertex also keeps weight only from bones within two joints of that source, so a thigh the hand rests on never follows the hand. A quality gate (reprojection error, views per joint, joints inside the mesh, left/right symmetry) decides whether the rig ships. A figure that fails ships unrigged, with the reason under `--verbose`. Splats are rigid and do not stretch, so big motions open gaps in loose cloth (a cape, a wide sleeve), and a held prop such as a sword tears between the hand and the leg it rests against.
+- **Scene.** 600,000 flat discs on the surface, in SHARP's PLY format with a `threedit-scene-kind sheet` comment. The figure is 1.8 units tall, facing the camera; the scene camera frames the whole turn. A rigged scene adds a `joint` element (22 rows: parent and position in the scene's frame), a `skin` element (4 bone indices and 4 uint8 weights per splat, in vertex order) and a `threedit-rig 1` comment. Other readers, SHARP's included, skip them.
 - **Key.** A sheet's key hashes the image bytes, the shape model, the pipeline version and the file format. A rerun reads only the header and loads no model.
 
 ## The scene
@@ -94,8 +96,11 @@ The page is one HTML file that holds everything as text, so it opens from Finder
 - **The scene** as base64 SPZ, a compact splat format. Positions become 24-bit fixed point and rotations 4 bytes, so the 66 MB `.ply` shrinks to about 12.5 MB. 3dit's encoder is tested against Spark's own: the header and positions match byte for byte.
 - **The viewer:** three.js and [Spark](https://sparkjs.dev), a Gaussian splat renderer for WebGL, vendored and inlined as data: URLs in the page's import map.
 - **The original photo** as a JPEG under 2 megapixels, re-encoded without EXIF or GPS, for the `3D | Original` switch.
+- **A rigged sheet's rig:** the skeleton (each joint's name, parent and rest position) in the scene JSON, and the skin as gzipped base64 in the exact layout of Spark's skin texture (4 × uint16 `weight | bone << 8` per splat). It adds about 4 MB.
 
-The viewer starts at the source camera: the scene's own field of view, fitted so the whole photo frame shows in any window shape. SHARP's frame is OpenCV's (y down, z forward); a 180° turn about x puts it in three.js's (y up, looking down −z). Orbit controls turn around the subject's depth within ±20° sideways and ±10° vertically, and zoom between 0.6× and 1.5× its distance. One photo shows only the subject's front, so wider turns would show holes.
+On a rigged sheet the figure breathes and turns its head toward the camera. Spark's `SplatSkinning` moves the splats on the GPU, in dual-quaternion mode. It turns splats about the scene's origin rather than about a joint, so every rest pose is the identity, and each frame sends each bone's change from rest. Idle is a 4 s breath in the spine and chest, plus a slow weight shift. Look turns the chest, neck and head toward the camera, up to 30° sideways and 15° up or down, through a damped spring. Past 100°, with the camera behind, the head eases back to the front. The clock steps at most 0.1 s, so coming back from the original never jumps. `prefers-reduced-motion` turns Idle off. The Motion section of the panel plays four poses (Wave, Hands on hips, Look back, Contrapposto) and two looped CMU motion-capture clips (Walk, Stand), with a 0.6 s crossfade. Each motion stores limb directions in the body's frame and torso turns from an upright rest. In the viewer, each limb turns from its own rest direction to the stored one by the shortest arc, so one motion fits any figure, whatever angle its arms rest at. During a pose or clip, Look turns only the head. A figure whose knees and ankles scored low in detection (a long coat or skirt) has no Walk: it would tear the cloth between the legs. `m` steps through the motions, and `r` resets the view and returns to Idle. `#skeleton` at the end of the URL draws the bones over the figure. If the skin fails to load, the figure stays still and the scene still works.
+
+The viewer starts at the source camera: the scene's own field of view, fitted so the whole photo frame shows in any window shape. SHARP's frame is OpenCV's (y down, z forward); a 180° turn about x puts it in three.js's (y up, looking down −z). Orbit controls turn around the subject's depth within ±20° sideways and ±10° vertically, and zoom between 0.6× and 1.5× its distance, toward the pointer. Panning moves the view's center by up to a tenth of the depth. One photo shows only the subject's front, so wider turns or pans would show holes. A sheet's page turns all the way around, zooms in to 0.15× (a face fills the view), and pans by up to 0.27 of the depth, enough to center the head or the feet.
 
 ## How the code is built
 
@@ -127,7 +132,8 @@ flowchart LR
 | [metalsplat](https://github.com/tchauffi/metalsplat) | v0.3.0 | Gaussian rasterizer on Metal; SHARP's own renderer needs CUDA |
 | PyTorch | 2.16 | Tensors on the Apple GPU (MPS), under both of the above |
 | ffmpeg | Homebrew, or the bundled imageio-ffmpeg | H.264 and VP9 encoding |
-| [Spark](https://sparkjs.dev) + three.js | 2.4.0, 0.187.0 | Gaussian splats in the browser; reads SPZ |
+| [Spark](https://sparkjs.dev) + three.js | 2.4.0, 0.187.0 | Gaussian splats in the browser; reads SPZ; skins a rigged figure on the GPU |
+| [CMU motion capture](http://mocap.cs.cmu.edu) | Hahne's BVH conversion, takes 02_01 and 77_02 | The Walk and Stand clips, free for any use |
 | Pillow + pillow-heif | via SHARP | Decoding, EXIF, HEIC |
 | uv, ruff, pytest | dev tools | Python 3.13 and installs; lint; tests |
 
@@ -172,7 +178,9 @@ Character sheets, on an M1 Max that was busy with other work, so these are upper
 | Loading the three sheet models | about 35 s |
 | Shaping: 30 diffusion steps, then the surface | about 3.5 s a step; about 2 min in all |
 | Facing and color | about 5 s |
+| Rig: renders, keypoints and skeleton; then weights | about 7–8 s; then about 2 s |
 | A new sheet, end to end (html) | 2m45s |
+| A new sheet, end to end (ply, rigged, first pose-model load) | 3m02s |
 | A 360° turntable from the saved scene | about 3 s |
 
-Shaping peaks at 18–34 GB of shared memory. A sheet's `.ply` is about 34 MB and its page about 17 MB.
+Shaping peaks at 18–34 GB of shared memory. A sheet's `.ply` is about 34 MB (38 MB rigged) and its page about 17 MB (21 MB rigged, with the skin and motions).

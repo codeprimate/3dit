@@ -8,7 +8,7 @@ mesh's projection by height and bbox center, so panels need not agree in scale o
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -270,6 +270,11 @@ def srgb_to_linear(c: np.ndarray) -> np.ndarray:
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 
 
+def linear_to_srgb(c: np.ndarray) -> np.ndarray:
+    c = np.clip(c, 0.0, 1.0)
+    return np.where(c <= 0.0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - 0.055)
+
+
 @dataclass(frozen=True)
 class Projection:
     """One panel seen from the surface: each point's color there and how far to trust it."""
@@ -429,6 +434,20 @@ class Placed:
     width: int
     height: int
     focal_px: float
+    center: np.ndarray = field(default_factory=lambda: np.zeros(3))  # mesh frame
+    scale: float = 1.0  # scene units per mesh unit
+
+    def from_mesh(self, points: np.ndarray) -> np.ndarray:
+        """Mesh-frame points to this scene's frame, as `place` moved the surface."""
+        return (points - self.center) * self.scale @ TO_CAMERA.T + np.array([0, 0, self.depth])
+
+    def to_mesh(self, points: np.ndarray) -> np.ndarray:
+        """Scene-frame points back to the mesh frame (TO_CAMERA is its own inverse)."""
+        return (points - np.array([0, 0, self.depth])) @ TO_CAMERA / self.scale + self.center
+
+    def mesh_normals(self) -> np.ndarray:
+        """Each disc's normal in the mesh frame: the quaternion's z axis, turned back."""
+        return _quat_to_mat(self.quats)[:, :, 2] @ TO_CAMERA
 
 
 TO_CAMERA = np.diag([1.0, -1.0, -1.0])  # mesh (+Y up, front +Z) to OpenCV, front toward -z
@@ -461,6 +480,8 @@ def place(points: np.ndarray, normals: np.ndarray, colors: np.ndarray, spacing: 
         width=int(width),
         height=C.SHEET_RESOLUTION_H,
         focal_px=float(focal),
+        center=center,
+        scale=float(k),
     )
 
 

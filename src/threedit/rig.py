@@ -15,6 +15,7 @@ their triangulated depth: a slice there takes in hair and capes.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -22,10 +23,15 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from threedit import constants as C
+from threedit.contracts import Rig
 
 if TYPE_CHECKING:
     import trimesh
     from scipy import sparse
+
+    from threedit.surface import Placed
+
+log = logging.getLogger("threedit")
 
 Box = tuple[float, float, float, float]
 Detect = Callable[[np.ndarray, Box], tuple[np.ndarray, np.ndarray]]  # (rgb, box) -> (K,2), (K,)
@@ -39,6 +45,7 @@ WEIGHTED = tuple(n for n, _p in C.RIG_JOINTS if n not in TIPS)
 _OTHER = {"l_": "r_", "r_": "l_"}
 SWAP = np.array([KEY[_OTHER[n[:2]] + n[2:]] if n[:2] in _OTHER else i for n, i in KEY.items()])
 SIDED = np.array([i for n, i in KEY.items() if n[:2] in _OTHER])
+LEG_KEYS = ("l_knee", "r_knee", "l_ankle", "r_ankle")  # hidden under a long coat: no walk
 LIMB_KEYS = tuple(
     f"{s}_{k}" for s in ("l", "r") for k in ("shoulder", "elbow", "wrist", "hip", "knee", "ankle")
 )
@@ -300,6 +307,26 @@ def gate(mesh: trimesh.Trimesh, joints: np.ndarray, err: np.ndarray, n: np.ndarr
         right = np.linalg.norm(joints[JOINT[f"r_{b}"]] - joints[JOINT[f"r_{a}"]])
         if abs(left - right) > C.RIG_SYMMETRY * max(left, right):
             return f"{a}-{b} bones differ: {left:.3f} left, {right:.3f} right"
+    worst = max(GATED_KEYS, key=lambda k: err[KEY[k]])
+    sym = max(
+        abs(
+            np.linalg.norm(joints[JOINT[f"l_{b}"]] - joints[JOINT[f"l_{a}"]])
+            / max(np.linalg.norm(joints[JOINT[f"r_{b}"]] - joints[JOINT[f"r_{a}"]]), 1e-9)
+            - 1
+        )
+        for a, b in BONE_PAIRS
+    )
+    log.debug(
+        "rig gate: worst error %s %.1f px (limit %.1f); fewest views %d (need %d); "
+        "worst left/right bone mismatch %.0f%% (limit %.0f%%)",
+        worst,
+        err[KEY[worst]],
+        limit,
+        min(n[KEY[k]] for k in LIMB_KEYS),
+        C.RIG_MIN_VIEWS,
+        100 * sym,
+        100 * C.RIG_SYMMETRY,
+    )
     return None
 
 
@@ -394,18 +421,49 @@ def _sees(
     return (grid[cell[..., 0], cell[..., 1], cell[..., 2]] | near).all(axis=1)
 
 
-def _bone_distances(points: np.ndarray, joints: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """(N, columns) distance to each column's nearest bone, and that nearest point (N, cols, 3)."""
-    dist = np.full((len(points), len(COLUMNS)), np.inf)
-    near = np.zeros((len(points), len(COLUMNS), 3))
-    for col, p, c in SEGMENTS:
+def _bone_distances(
+    points: np.ndarray, joints: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """For each point and column: the distance to the column's nearest bone, the nearest point
+    on it (N, cols, 3), and the distance to that bone's surface.
+
+    A bone's surface is its median distance to the points nearest it: the torso is thick
+    and an arm is thin. Measured from the axis alone, the side of a broad torso lies as near
+    the arm as the spine, and the arm would take it.
+    """
+    seg_dist = np.empty((len(points), len(SEGMENTS)))
+    seg_near = np.empty((len(points), len(SEGMENTS), 3))
+    for i, (_col, p, c) in enumerate(SEGMENTS):
         a, ab = joints[p], joints[c] - joints[p]
         s = np.clip(((points - a) @ ab) / max(float(ab @ ab), 1e-12), 0, 1)
-        q = a + s[:, None] * ab
-        d = np.linalg.norm(points - q, axis=1)
-        closer = d < dist[:, col]
-        dist[closer, col], near[closer, col] = d[closer], q[closer]
-    return dist, near
+        seg_near[:, i] = a + s[:, None] * ab
+        seg_dist[:, i] = np.linalg.norm(points - seg_near[:, i], axis=1)
+    owner = seg_dist.argmin(axis=1)
+    radius = np.zeros(len(SEGMENTS))
+    for i in np.unique(owner):
+        radius[i] = np.median(seg_dist[owner == i, i])
+    surface = seg_dist - radius
+    dist = np.full((len(points), len(COLUMNS)), np.inf)
+    near = np.zeros((len(points), len(COLUMNS), 3))
+    to_surface = np.full((len(points), len(COLUMNS)), np.inf)
+    for i, (col, _p, _c) in enumerate(SEGMENTS):
+        closer = surface[:, i] < to_surface[:, col]
+        to_surface[closer, col] = surface[closer, i]
+        dist[closer, col], near[closer, col] = seg_dist[closer, i], seg_near[closer, i]
+    return dist, near, to_surface
+
+
+def _hops() -> np.ndarray:
+    """(columns, columns) how many joints apart two weight columns are in the skeleton."""
+    n = len(C.RIG_JOINTS)
+    hops = np.full((n, n), n)
+    np.fill_diagonal(hops, 0)
+    for j, p in enumerate(PARENTS):
+        if p >= 0:
+            hops[j, p] = hops[p, j] = 1
+    for k in range(n):  # Floyd-Warshall on a 22-node tree
+        hops = np.minimum(hops, hops[:, k : k + 1] + hops[k : k + 1, :])
+    return hops[np.ix_(COLUMNS, COLUMNS)]
 
 
 def _laplacian(verts: np.ndarray, faces: np.ndarray) -> tuple[sparse.csr_matrix, np.ndarray]:
@@ -447,8 +505,8 @@ def heat_weights(
     from scipy.sparse.linalg import splu
 
     verts, faces = np.asarray(mesh.vertices), np.asarray(mesh.faces)
-    dist, near = _bone_distances(verts, joints)
-    order = np.argsort(dist, axis=1)[:, : C.RIG_SIGHT_CANDIDATES]
+    dist, near, to_surface = _bone_distances(verts, joints)
+    order = np.argsort(to_surface, axis=1)[:, : C.RIG_SIGHT_CANDIDATES]
     rows = np.arange(len(verts))
     source = order[:, 0]  # a vertex that sees none of its nearest bones takes the nearest
     for r in range(order.shape[1] - 1, -1, -1):  # nearest last, so it wins
@@ -462,6 +520,9 @@ def heat_weights(
     rhs = np.zeros((len(verts), len(COLUMNS)))
     rhs[rows, source] = heat
     w = np.clip(solver.solve(rhs), 0.0, None)
+    # Heat leaks along a mesh where a hand rests on a thigh. A thigh vertex must not follow
+    # the hand, so a vertex keeps weight only from bones near its own heat source.
+    w *= _hops()[source] <= C.RIG_WEIGHT_HOPS
     return w / np.maximum(w.sum(axis=1, keepdims=True), 1e-12)
 
 
@@ -492,3 +553,19 @@ def skin(mesh: trimesh.Trimesh, joints: np.ndarray, points: np.ndarray) -> Skin:
     blend = 1.0 / np.maximum(dist, 1e-6)
     blended = (w[idx] * blend[..., None]).sum(axis=1) / blend.sum(axis=1, keepdims=True)
     return quantize(blended)
+
+
+def rig_scene(mesh: trimesh.Trimesh, placed: Placed, detect: Detect) -> Rig | GateFailure:
+    """A sheet scene's rig: skeleton and skin from its mesh, joints moved into the scene."""
+    from threedit.surface import linear_to_srgb
+
+    points = placed.to_mesh(placed.means)
+    found = skeleton(mesh, points, linear_to_srgb(placed.colors), placed.mesh_normals(), detect)
+    if isinstance(found, GateFailure):
+        return found
+    weights = skin(mesh, found.joints, points)
+    joints = placed.from_mesh(found.joints).astype(np.float32)
+    legs = float(found.scores[[KEY[k] for k in LEG_KEYS]].mean())
+    log.debug("rig: leg keypoint score %.2f (a walk needs %.2f)", legs, C.RIG_LEG_SCORE)
+    hide = ("walk",) if legs < C.RIG_LEG_SCORE else ()
+    return Rig(joints, weights.bones, weights.weights, hide)

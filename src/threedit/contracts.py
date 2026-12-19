@@ -163,6 +163,16 @@ class Classifier(Protocol):
     def release(self) -> None: ...
 
 
+@dataclass(frozen=True)
+class Rig:
+    """A sheet's skeleton and skin, in the scene's frame. Joints follow C.RIG_JOINTS."""
+
+    joints: np.ndarray  # (len(C.RIG_JOINTS), 3) float32
+    bones: np.ndarray  # (splats, C.RIG_BONES_PER_SPLAT) uint8 joint indices
+    weights: np.ndarray  # (splats, C.RIG_BONES_PER_SPLAT) uint8, each row summing to 255
+    hide: tuple[str, ...] = ()  # motions the page leaves out: "walk" when the legs are hidden
+
+
 class PoseDetector(Protocol):
     def detect(
         self, rgb: np.ndarray, box: tuple[float, float, float, float]

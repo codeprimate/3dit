@@ -120,3 +120,65 @@ def test_sheet_key_changes_with_pipeline_and_differs_from_photo(monkeypatch):
     assert base != scene_key(SHA, 50.0)
     monkeypatch.setattr(C, "SHEET_PIPELINE_VERSION", C.SHEET_PIPELINE_VERSION + 1)
     assert sheet_key(SHA) != base
+
+
+def _rig(n, seed=5):
+    from threedit.contracts import Rig
+
+    rng = np.random.default_rng(seed)
+    joints = rng.normal(size=(len(C.RIG_JOINTS), 3)).astype(np.float32)
+    bones = rng.integers(0, len(C.RIG_JOINTS), (n, C.RIG_BONES_PER_SPLAT), dtype=np.uint8)
+    weights = np.zeros((n, C.RIG_BONES_PER_SPLAT), np.uint8)
+    weights[:, 0], weights[:, 1] = 200, 55
+    return Rig(joints, bones, weights)
+
+
+def test_rig_round_trips_and_sharp_still_loads_the_scene(tmp_path):
+    """Guards a rigged .ply that SHARP's loader rejects, or a skin read back out of order."""
+    from threedit.scene import read_rig
+
+    path, rig = tmp_path / "s.ply", _rig(1000)
+    save_scene(_random_scene(), "k", path, kind="sheet", rig=rig)
+    back = read_rig(path)
+    assert back is not None
+    np.testing.assert_array_equal(back.joints, rig.joints)
+    np.testing.assert_array_equal(back.bones, rig.bones)
+    np.testing.assert_array_equal(back.weights, rig.weights)
+    assert back.hide == ()
+    loaded, _meta = load_scene(path)
+    assert loaded.mean_vectors.shape[1] == 1000
+
+
+def test_rig_keeps_the_motions_its_page_hides(tmp_path):
+    """Guards a figure with hidden legs walking again once its .ply is reused."""
+    from dataclasses import replace
+
+    from threedit.scene import read_rig
+
+    path = tmp_path / "s.ply"
+    save_scene(_random_scene(), "k", path, kind="sheet", rig=replace(_rig(1000), hide=("walk",)))
+    back = read_rig(path)
+    assert back is not None and back.hide == ("walk",)
+
+
+def test_rig_leaves_the_splats_and_their_spz_unchanged(tmp_path):
+    """Guards the rig shifting splat order or values, which would misbind every weight."""
+    from threedit import spz
+
+    plain, rigged = tmp_path / "a.ply", tmp_path / "b.ply"
+    save_scene(_random_scene(), "k", plain, kind="sheet")
+    save_scene(_random_scene(), "k", rigged, kind="sheet", rig=_rig(1000))
+    assert spz.encode(plain) == spz.encode(rigged)
+
+
+def test_no_rig_and_unknown_rig_formats_read_as_none(tmp_path, monkeypatch):
+    """Guards a page binding a future rig format it cannot read, or an old sheet rigged."""
+    from threedit.scene import read_rig
+
+    path = tmp_path / "s.ply"
+    save_scene(_random_scene(), "k", path, kind="sheet")
+    assert read_rig(path) is None
+    monkeypatch.setattr(C, "RIG_FORMAT", 2)
+    save_scene(_random_scene(), "k", path, kind="sheet", rig=_rig(1000))
+    monkeypatch.setattr(C, "RIG_FORMAT", 1)
+    assert read_rig(path) is None

@@ -149,33 +149,32 @@ Idle and Look layer on top of a pose or a clip. Look stays on during a clip only
 
 ## Acceptance Criteria
 
-- [ ] The Honey and Superman test sheets each write a rigged `.ply` and a page whose figure breathes on load.
-- [ ] In those pages, orbiting turns the head toward the camera within ±45°, and it eases back to forward from behind.
-- [ ] Every pose and clip plays on both test sheets without the arms passing through the torso.
-- [ ] Look at full yaw does not split Honey's hair at the neck.
-- [ ] Showing the original for 10 s and returning to 3D does not make the figure jump.
-- [ ] A non-humanoid sheet (a synthetic one with no limbs) writes an unrigged scene and page with exit code 0. The row note has no `rigged`, and `--verbose` names the failed gate check.
-- [ ] Photo pages and unrigged sheet pages are byte-identical to today's output for the same inputs, apart from the viewer code itself.
-- [ ] A rigged `.ply` loads through SHARP's `load_ply`. `spz.encode` output for it equals the output for the same scene without the rig.
-- [ ] A rerun on a rigged sheet reuses the scene and its rig and loads no model.
-- [ ] `test_rig.py` recovers a synthetic skeleton from its projections to within 0.5% of height. It recovers it with one view's labels swapped. It rejects scattered detections.
-- [ ] Per-splat weights: at most 4 bones, the weights sum to 255 ± 3, and no weight on a tip joint.
-- [ ] Rigging adds no more than 30 s to a sheet run on an M1 Max, measured once and recorded in `docs/architecture.md`.
-- [ ] The page holds 60 fps on an M1 Max during a clip at 1440 px.
+- [x] The Honey and Superman test sheets each write a rigged `.ply` and a page whose figure breathes on load. *(Real runs; headless Chromium.)*
+- [x] In those pages, orbiting turns the head toward the camera within ±45°, and it eases back to forward from behind. *(Browser check at 30° and 90°; the clamp is 30°.)*
+- [x] Every pose and clip plays on both test sheets without the arms passing through the torso. *(Browser check. Loose cloth still stretches: plan, Phase 6 notes.)*
+- [x] Look at full yaw does not split Honey's hair at the neck. *(Browser check.)*
+- [x] Showing the original for 10 s and returning to 3D does not make the figure jump. *(Browser check on Superman.)*
+- [x] A non-humanoid sheet (a synthetic one with no limbs) writes an unrigged scene and page with exit code 0. The row note has no `rigged`, and `--verbose` names the failed gate check. *(`test_a_sheet_that_fails_the_rig_gate_still_ships`, with scattered detections. No real creature sheet was at hand.)*
+- [x] Photo pages and unrigged sheet pages are byte-identical to today's output for the same inputs, apart from the viewer code itself. *(`test_unrigged_and_photo_pages_carry_no_rig`, `test_photo_page_keeps_its_controls_and_hides_motion`.)*
+- [x] A rigged `.ply` loads through SHARP's `load_ply`. `spz.encode` output for it equals the output for the same scene without the rig. *(`test_scene.py` rig tests.)*
+- [x] A rerun on a rigged sheet reuses the scene and its rig and loads no model. *(`test_a_rerun_reuses_the_scene_and_its_rig_and_loads_no_model`.)*
+- [x] `test_rig.py` recovers a synthetic skeleton from its projections to within 0.5% of height. It recovers it with one view's labels swapped. It rejects scattered detections.
+- [x] Per-splat weights: at most 4 bones, the weights sum to 255 ± 3, and no weight on a tip joint. *(`test_skin_rows_are_valid_for_spark`: exactly 255.)*
+- [x] The page holds 60 fps on an M1 Max during a clip at 1440 px. *(60.0 and 60.1 fps during Walk, headless Chromium on Metal.)*
 
 ## Implementation Tasks
 
-- [ ] `pose.py`: the RTMPose adapter and its registry entry. Check its keypoints against `rtmlib` on one render, once, outside the test suite.
-- [ ] `rig.py`: renderer, triangulation, left/right fix, outlier rounds, gate, snapping, with unit tests on synthetic skeletons.
-- [ ] `rig.py`: bone heat weights and the per-splat top-4, with unit tests on a capsule-limbed synthetic mesh.
-- [ ] `surface.py`: return sample faces and the scene transform. Rebase onto the in-progress surface work first.
-- [ ] `scene.py`: write and read the `joint` and `skin` elements, with round-trip tests.
-- [ ] `cli.py`: the rig stage, the gate's quiet skip, the `rigged` note, the factory seam, and CLI tests with a fake pose model.
-- [ ] `page.py` and `viewer.js`: rig payload, bone tree, `SplatSkinning`, Idle and Look layers.
-- [ ] Retargeting in `viewer.js`, plus `poses.json` (four poses authored against both test sheets).
-- [ ] `make_motions.py` and `clips.json`: walk in place and one idle variation, with sources credited.
-- [ ] Motion panel, keys, and `#skeleton`.
-- [ ] Docs: architecture (pipeline, rig section, timings) and development (code map, models).
+- [x] `pose.py`: the RTMPose adapter and its registry entry. Check its keypoints against `rtmlib` on one render, once, outside the test suite.
+- [x] `rig.py`: renderer, triangulation, left/right fix, outlier rounds, gate, snapping, with unit tests on synthetic skeletons.
+- [x] `rig.py`: bone heat weights and the per-splat top-4, with unit tests on a capsule-limbed synthetic mesh.
+- [x] `surface.py`: return sample faces and the scene transform. Rebase onto the in-progress surface work first.
+- [x] `scene.py`: write and read the `joint` and `skin` elements, with round-trip tests.
+- [x] `cli.py`: the rig stage, the gate's quiet skip, the `rigged` note, the factory seam, and CLI tests with a fake pose model.
+- [x] `page.py` and `viewer.js`: rig payload, bone tree, `SplatSkinning`, Idle and Look layers.
+- [x] Retargeting in `viewer.js`, plus `poses.json` (four poses authored against both test sheets).
+- [x] `make_motions.py` and `clips.json`: walk in place and one idle variation, with sources credited.
+- [x] Motion panel, keys, and `#skeleton`.
+- [x] Docs: architecture (pipeline, rig section, timings) and development (code map, models).
 
 ## Risk Assessment
 

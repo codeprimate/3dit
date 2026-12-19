@@ -49,6 +49,7 @@ PREVIEW_JPEG_QUALITY = 88
 VIEW_YAW_DEG = 20.0
 VIEW_PITCH_DEG = 10.0
 VIEW_ZOOM_RANGE = (0.6, 1.5)  # camera distance, as a share of the subject's depth
+VIEW_PAN = 0.1  # how far the view's center may move, as a share of the subject's depth
 
 # Model cache
 MODEL_NAME = "sharp_2572gikvuh.pt"
@@ -139,7 +140,8 @@ TOES_MIN_SCORE = 0.02  # |score| below this: the feet don't say which way the si
 # The full-turn page for sheets
 SHEET_VIEW_YAW_DEG = 180.0  # 180 or more: the turn has no stop
 SHEET_VIEW_PITCH_DEG = 30.0
-SHEET_VIEW_ZOOM_RANGE = (0.3, 1.5)
+SHEET_VIEW_ZOOM_RANGE = (0.15, 1.5)  # close enough for a face to fill the view
+SHEET_VIEW_PAN = 0.27  # 1.8 tall at about 3.35 deep: the center reaches the head or the feet
 # A sheet's stages and their typical seconds on an M1 Max (2m45s in all), for the
 # plan line and the time-left estimate. Shaping's estimate switches to its own pace.
 SHEET_STAGES = (
@@ -148,6 +150,7 @@ SHEET_STAGES = (
     ("shaping", "shape", 105.0),
     ("surface", "build surface", 15.0),
     ("color", "color", 8.0),
+    ("rig", "rig", 10.0),
 )
 SHEET_OUTPUT_STAGES = {"html": ("page", "write page", 6.0), "video": ("video", "render video", 6.0)}
 # Sheet scenes (surface.py)
@@ -181,6 +184,7 @@ RIG_FIGURE_SHARE = 0.85  # of the render's height the figure fills
 RIG_BACKGROUND = 0.5  # mid-gray
 RIG_FRONT_DEG = 30.0  # views this near the front see the face: their left/right labels hold
 RIG_MIN_SCORE = 0.3  # keypoints below this score are ignored
+RIG_LEG_SCORE = 0.5  # knees and ankles scoring lower on average: legs hidden, no walk clip
 RIG_OUTLIER_ROUNDS = 3
 RIG_OUTLIER_FACTOR = 3.0  # x a keypoint's median error
 RIG_OUTLIER_MIN_PX = 6.0
@@ -197,6 +201,7 @@ RIG_SYMMETRY = 0.2  # left and right bone lengths may differ by this share
 RIG_SOLVE_FACES = 60_000  # bone weights are solved on a copy simplified to this many faces
 RIG_VOXELS = 160  # interior grid cells along the figure's height, for line of sight
 RIG_SIGHT_CANDIDATES = 3  # nearest bones checked for line of sight from each vertex
+RIG_WEIGHT_HOPS = 2  # a vertex takes weight only from bones this near its own, in the tree
 RIG_BLEND_NEIGHBORS = 4  # solve-mesh vertices each splat blends its weights from
 RIG_BONES_PER_SPLAT = 4  # Spark's limit
 # Skeleton joints in file order, with parents. Tips (no weight) end in _end or _toe.
@@ -237,6 +242,9 @@ DOWNLOAD_CHUNK_BYTES = 1 << 20
 # Scene file
 SCENE_FORMAT = 1
 SCENE_KEY_COMMENT = "threedit-scene-key"
+RIG_COMMENT = "threedit-rig"  # header comment: the rig format version
+RIG_FORMAT = 1
+RIG_HIDE_COMMENT = "threedit-rig-hide"  # the motions a rig's page leaves out, space-separated
 PLY_HEADER_MAX_BYTES = 64 * 1024
 
 # Encoding. Argument lists, never shell strings.
