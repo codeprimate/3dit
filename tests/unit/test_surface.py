@@ -120,3 +120,22 @@ def test_register_views_picks_the_side_and_mirrors_it(views):
     side, cams = surface.register_views(points, v)
     assert side == "left"
     assert (cams["left"].azimuth, cams["right"].azimuth) == (90.0, 270.0)
+
+
+def test_row_warp_lines_up_a_panel_whose_head_is_narrower():
+    """Guards painting a side view's eye and nose on the surface's cheek, when the panel
+    draws the head less deep than the shape model built it."""
+    rng = np.random.default_rng(0)
+    v = rng.uniform(0, 200, 40_000)
+    head = v < 50
+    u = np.where(head, rng.uniform(40, 120, v.size), rng.uniform(20, 140, v.size))
+    alpha = np.zeros((200, 160), np.uint8)
+    alpha[:50, 50:120] = 255  # the drawn head: 10% less deep, flush with the back
+    alpha[50:, 20:140] = 255
+    warp = surface.row_warp(u, v, alpha)
+    assert warp is not None
+    lo, hi = warp.apply(np.array([40.0, 120.0]), np.array([20.0, 20.0]))
+    assert lo == pytest.approx(50, abs=2)
+    assert hi == pytest.approx(120, abs=2)
+    body = warp.apply(np.array([20.0, 140.0]), np.array([150.0, 150.0]))
+    assert body == pytest.approx([20, 140], abs=2)

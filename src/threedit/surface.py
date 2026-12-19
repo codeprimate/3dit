@@ -79,12 +79,76 @@ def _silhouette(u: np.ndarray, v: np.ndarray, shape: tuple[int, int]) -> np.ndar
 
 
 @dataclass(frozen=True)
+class RowWarp:
+    """A per-row horizontal stretch that lines the surface's outline up with the panel's.
+    A sheet's views rarely agree on proportions (a deeper head, a wider coat): with one fit
+    for the whole figure, the side view's eye and nose land on the surface's cheek."""
+
+    rows: np.ndarray  # panel rows, increasing
+    gain: np.ndarray
+    offset: np.ndarray
+
+    def apply(self, u: np.ndarray, v: np.ndarray) -> np.ndarray:
+        return u * np.interp(v, self.rows, self.gain) + np.interp(v, self.rows, self.offset)
+
+
+def row_warp(u: np.ndarray, v: np.ndarray, alpha: np.ndarray) -> RowWarp | None:
+    """The stretch that maps each band of rows' outer extent of the points (u, v) onto the
+    mask's. Bands are smoothed, and the stretch is limited, so a stray wisp or a pose
+    difference can't tear the panel apart. None when the two barely overlap."""
+    from scipy import ndimage
+
+    mask = alpha > C.SHEET_ALPHA_CUTOFF
+    ys = np.nonzero(mask.any(axis=1))[0]
+    if len(ys) < 2:
+        return None
+    edges = np.linspace(ys.min(), ys.max() + 1, C.SHEET_WARP_BANDS + 1)
+    band = np.digitize(v, edges) - 1
+    inb = (band >= 0) & (band < C.SHEET_WARP_BANDS)
+    n = C.SHEET_WARP_BANDS
+    lo_m, hi_m = np.full(n, np.inf), np.full(n, -np.inf)
+    np.minimum.at(lo_m, band[inb], u[inb])
+    np.maximum.at(hi_m, band[inb], u[inb])
+    has = mask.any(axis=1)
+    first = np.where(has, np.argmax(mask, axis=1), np.inf)
+    last = np.where(has, mask.shape[1] - 1 - np.argmax(mask[:, ::-1], axis=1), -np.inf)
+    rb = np.clip(np.digitize(np.arange(mask.shape[0]), edges) - 1, -1, n)
+    lo_p, hi_p = np.full(n, np.inf), np.full(n, -np.inf)
+    keep = (rb >= 0) & (rb < n)
+    np.minimum.at(lo_p, rb[keep], first[keep])
+    np.maximum.at(hi_p, rb[keep], last[keep])
+    ok = (hi_m - lo_m > 2) & (hi_p - lo_p > 2)
+    if ok.sum() < n // 4:
+        return None
+    centers = (edges[:-1] + edges[1:]) / 2
+    idx = np.arange(n)
+
+    def smooth(x: np.ndarray) -> np.ndarray:
+        x = np.interp(idx, idx[ok], x[ok])
+        return ndimage.gaussian_filter1d(ndimage.median_filter(x, 5, mode="nearest"), 1.5)
+
+    lo_m, hi_m, lo_p, hi_p = (smooth(x) for x in (lo_m, hi_m, lo_p, hi_p))
+    gain = np.clip((hi_p - lo_p) / np.maximum(hi_m - lo_m, 1e-6), *C.SHEET_WARP_GAIN)
+    center_m, center_p = (lo_m + hi_m) / 2, (lo_p + hi_p) / 2
+    reach = C.SHEET_WARP_SHIFT * (ys.max() - ys.min())
+    moved = np.clip(center_p - center_m, -reach, reach)  # how far each band's center moves
+    offset = center_m + moved - center_m * gain
+    return RowWarp(centers, gain, offset)
+
+
+@dataclass(frozen=True)
 class Registration:
-    """Where a panel's camera was: its turn around the figure, and the 2D fit."""
+    """Where a panel's camera was: its turn around the figure, the 2D fit, and the
+    per-row stretch that refines it."""
 
     azimuth: float
     fit: Fit  # in the panel's own pixels
     iou: float
+    warp: RowWarp | None = None
+
+    def apply(self, xy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        u, v = self.fit.apply(xy)
+        return (self.warp.apply(u, v) if self.warp else u), v
 
 
 def _iou(a: np.ndarray, b: np.ndarray) -> float:
@@ -157,7 +221,8 @@ def register(points: np.ndarray, alpha: np.ndarray, azimuth: float, spread: floa
     iou, az, base, s, dx, dy = best
     pcx, pcy = base.panel_center
     full = Fit(base.scale * s / k, base.mesh_center, ((pcx + dx) / k, (pcy + dy) / k))
-    return Registration(az % 360, full, iou)
+    u, v = full.apply((points @ rotation(az).T)[:, :2])
+    return Registration(az % 360, full, iou, row_warp(u, v, alpha))
 
 
 def silhouette_iou(mesh: trimesh.Trimesh, alpha: np.ndarray, azimuth_deg: float) -> float:
@@ -214,7 +279,12 @@ class Projection:
 
 
 def project(
-    points: np.ndarray, normals: np.ndarray, rgba: np.ndarray, azimuth: float, f: Fit | None
+    points: np.ndarray,
+    normals: np.ndarray,
+    rgba: np.ndarray,
+    azimuth: float,
+    f: Fit | None,
+    warp: RowWarp | None = None,
 ) -> Projection:
     """Look up each point in a panel (uint8 RGBA) from a camera at `azimuth`, through the 2D
     fit `f` (else a bounding-box fit). Hidden points, points outside the eroded mask and
@@ -228,6 +298,8 @@ def project(
     alpha = img[..., 3] > 0.5
     f = f or fit(p[:, :2], (alpha * 255).astype(np.uint8))
     u, v = f.apply(p[:, :2])
+    if warp is not None:
+        u = warp.apply(u, v)
     ui, vi = np.round(u).astype(int), np.round(v).astype(int)
     inside = (ui >= 0) & (ui < w) & (vi >= 0) & (vi < h)
     # Depth test on a coarse grid, so sampled points occlude each other without holes.
@@ -268,8 +340,10 @@ def color_points(
     mirror = None
     for view, rgba, trust in _panels_u8(views, side):
         camera = cameras.get(view) if cameras else None
-        az = camera.azimuth if camera else AZIMUTH[view]
-        proj = project(points, normals, rgba, az, camera.fit if camera else None)
+        if camera:
+            proj = project(points, normals, rgba, camera.azimuth, camera.fit, camera.warp)
+        else:
+            proj = project(points, normals, rgba, AZIMUTH[view], None)
         if trust < 1.0:
             mirror = proj  # the unseen side: only where no real view reaches
             continue
