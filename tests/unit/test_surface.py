@@ -139,3 +139,17 @@ def test_row_warp_lines_up_a_panel_whose_head_is_narrower():
     assert hi == pytest.approx(120, abs=2)
     body = warp.apply(np.array([20.0, 140.0]), np.array([150.0, 150.0]))
     assert body == pytest.approx([20, 140], abs=2)
+
+
+def test_fill_takes_color_from_the_surface_facing_the_same_way():
+    """Guards a hidden hip painted with the arm beside it (mud between surfaces)."""
+    ys = np.linspace(0, 1, 20)
+    hip = np.stack([np.zeros(20), ys, np.zeros(20)], axis=1)
+    arm = hip + [0.02, 0, 0]  # closer than the hip's own spacing
+    points = np.concatenate([hip, arm, [[0.0, 0.5, 0.001]]])
+    normals = np.concatenate([np.tile([1.0, 0, 0], (20, 1)), np.tile([-1.0, 0, 0], (21, 1))])
+    normals[-1] = [1.0, 0, 0]  # the hidden point is on the hip
+    known = np.arange(41) < 40
+    colors = np.concatenate([np.tile([0.8, 0.6, 0.3], (20, 1)), np.tile([0.2, 0.4, 0.1], (20, 1))])
+    filled = surface._surface_fill(points, normals, known, colors, ~known)
+    assert np.allclose(filled[0], [0.8, 0.6, 0.3])

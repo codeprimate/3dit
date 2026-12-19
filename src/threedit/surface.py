@@ -354,8 +354,6 @@ def color_points(
 
     `without` leaves one view out ("front", "back" or the seen side, which takes its
     mirror with it), so the score can ask how well the rest predict it."""
-    from scipy.spatial import cKDTree
-
     acc = np.zeros((len(points), 3))
     wsum = np.zeros(len(points))
     mirror = None
@@ -376,17 +374,39 @@ def color_points(
         acc += proj.weight[:, None] * proj.rgb
         wsum += proj.weight
     if mirror is not None:
-        fill = (wsum < C.SHEET_FILL_BELOW) * mirror.weight
+        # fades in as the real views fade out, so no seam where it takes over
+        fill = np.clip(1.0 - wsum / C.SHEET_MIRROR_FADE, 0.0, 1.0) * mirror.weight
         acc += fill[:, None] * mirror.rgb
         wsum += fill
 
-    colored = wsum > 1e-9
+    trust = C.SHEET_FILL_TRUST
+    known = wsum >= trust
     colors = np.zeros((len(points), 3))
-    colors[colored] = acc[colored] / wsum[colored, None]
-    if colored.any() and (~colored).any():
-        _, nn = cKDTree(points[colored]).query(points[~colored], k=4)
-        colors[~colored] = colors[colored][nn].mean(axis=1)
+    colors[known] = acc[known] / wsum[known, None]
+    weak = ~known
+    if known.any() and weak.any():
+        prior = _surface_fill(points, normals, known, colors[known], weak)
+        # a weak sample (grazing, at a mask edge) counts for what it is worth, the fill for the rest
+        colors[weak] = (acc[weak] + (trust - wsum[weak])[:, None] * prior) / trust
+    elif weak.any():
+        colored = wsum > 1e-9
+        colors[colored] = acc[colored] / wsum[colored, None]
     return np.clip(colors, 0.0, 1.0)
+
+
+def _surface_fill(
+    points: np.ndarray, normals: np.ndarray, known: np.ndarray, colors: np.ndarray, want: np.ndarray
+) -> np.ndarray:
+    """Colors for the `want` points from nearby `known` ones that face the same way, so a
+    hidden hip takes the hip's color, not the arm's beside it (else the nearest at all)."""
+    from scipy.spatial import cKDTree
+
+    dist, nn = cKDTree(points[known]).query(points[want], k=C.SHEET_FILL_NEIGHBORS)
+    agree = np.einsum("nkd,nd->nk", normals[known][nn], normals[want])
+    w = np.clip(agree, 0.0, None) ** 2 / (dist + 1e-6)
+    alone = w.sum(axis=1) <= 0
+    w[alone] = 1.0 / (dist[alone] + 1e-6)
+    return np.einsum("nk,nkc->nc", w, colors[nn]) / w.sum(axis=1)[:, None]
 
 
 def _panels_u8(views: Views, side: SideLabel) -> list[tuple[str, np.ndarray, float]]:
