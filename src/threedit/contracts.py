@@ -206,6 +206,26 @@ class Upscaler(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class Rig:
+    """A sheet's skeleton and skin, in the scene's frame. Joints follow C.RIG_JOINTS."""
+
+    joints: np.ndarray  # (len(C.RIG_JOINTS), 3) float32
+    bones: np.ndarray  # (splats, C.RIG_BONES_PER_SPLAT) uint8 joint indices
+    weights: np.ndarray  # (splats, C.RIG_BONES_PER_SPLAT) uint8, each row summing to 255
+    hide: tuple[str, ...] = ()  # motions the page leaves out: "walk" when the legs are hidden
+
+
+class PoseDetector(Protocol):
+    def detect(
+        self, rgb: np.ndarray, box: tuple[float, float, float, float]
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Halpe-26 keypoints in one figure's (x0, y0, x1, y1) box: (26, 2) pixels, (26,) scores."""
+        ...
+
+    def release(self) -> None: ...
+
+
 class UsageError(Exception):
     """Bad arguments or paths. The run exits 2 before any Job starts."""
 

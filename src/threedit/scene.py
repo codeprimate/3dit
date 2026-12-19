@@ -1,4 +1,4 @@
-"""The scene sidecar: key, header-only key read, load, atomic save.
+"""The scene sidecar: key, header-only key read, load, atomic save, and a sheet's rig.
 
 SHARP's PLY helpers import torch, so they load inside the functions that need them,
 keeping the CLI path light.
@@ -10,7 +10,7 @@ import hashlib
 from pathlib import Path
 
 from threedit import constants as C
-from threedit.contracts import Scene, SceneKind
+from threedit.contracts import Rig, Scene, SceneKind
 from threedit.paths import atomic
 
 
@@ -25,6 +25,7 @@ FOREIGN = _Foreign()
 
 _KEY_PREFIX = f"comment {C.SCENE_KEY_COMMENT} ".encode()
 _KIND_PREFIX = f"comment {C.SHEET_KIND_COMMENT} ".encode()
+_RIG_PREFIX = f"comment {C.RIG_COMMENT} ".encode()
 _END_HEADER = b"end_header"
 
 
@@ -74,10 +75,13 @@ def load_scene(path: Path) -> Scene:
     return load_ply(path)
 
 
-def save_scene(scene: Scene, key: str, path: Path, kind: SceneKind = "photo") -> None:
+def save_scene(
+    scene: Scene, key: str, path: Path, kind: SceneKind = "photo", rig: Rig | None = None
+) -> None:
     """Write the PLY with the key comment via `.part`, then rename. The part never survives.
 
     A sheet scene also gets a kind comment; a photo scene's header is as it always was.
+    A rig adds the `joint` and `skin` elements and its format comment.
     """
     from sharp.utils.gaussians import save_ply
 
@@ -87,5 +91,51 @@ def save_scene(scene: Scene, key: str, path: Path, kind: SceneKind = "photo") ->
         plydata = save_ply(gaussians, meta.focal_length_px, (height, width), part)
         # plyfile's `comments` getter returns a copy, so append() would be lost.
         extra = [f"{C.SHEET_KIND_COMMENT} sheet"] if kind == "sheet" else []
+        if rig is not None:
+            extra.append(f"{C.RIG_COMMENT} {C.RIG_FORMAT}")
+            if rig.hide:
+                extra.append(f"{C.RIG_HIDE_COMMENT} {' '.join(rig.hide)}")
+            plydata.elements = [*plydata.elements, *_rig_elements(rig)]
         plydata.comments = [*plydata.comments, f"{C.SCENE_KEY_COMMENT} {key}", *extra]
         plydata.write(part)
+
+
+_JOINT_DTYPE = [("parent", "i1"), ("x", "f4"), ("y", "f4"), ("z", "f4")]
+_SKIN_NAMES = [f"b{i}" for i in range(C.RIG_BONES_PER_SPLAT)] + [
+    f"w{i}" for i in range(C.RIG_BONES_PER_SPLAT)
+]
+
+
+def _rig_elements(rig: Rig) -> list:
+    import numpy as np
+    from plyfile import PlyElement
+
+    from threedit.rig import PARENTS
+
+    joint = np.empty(len(rig.joints), _JOINT_DTYPE)
+    joint["parent"] = PARENTS
+    joint["x"], joint["y"], joint["z"] = rig.joints.T
+    skin = np.empty(len(rig.bones), [(n, "u1") for n in _SKIN_NAMES])
+    for i, n in enumerate(_SKIN_NAMES):
+        skin[n] = (rig.bones if n[0] == "b" else rig.weights)[:, i % C.RIG_BONES_PER_SPLAT]
+    return [PlyElement.describe(joint, "joint"), PlyElement.describe(skin, "skin")]
+
+
+def read_rig(path: Path) -> Rig | None:
+    """The rig saved with a sheet scene. None: no rig, or a format this 3dit does not know."""
+    import numpy as np
+    from plyfile import PlyData
+
+    if _header_comment(path, _RIG_PREFIX) != str(C.RIG_FORMAT):
+        return None
+    ply = PlyData.read(str(path))
+    joint, skin = ply["joint"].data, ply["skin"].data
+    joints = np.stack([joint["x"], joint["y"], joint["z"]], axis=1).astype(np.float32)
+    k = C.RIG_BONES_PER_SPLAT
+    bones = np.stack([skin[f"b{i}"] for i in range(k)], axis=1).astype(np.uint8)
+    weights = np.stack([skin[f"w{i}"] for i in range(k)], axis=1).astype(np.uint8)
+    hide: tuple[str, ...] = ()
+    for c in ply.comments:
+        if c.startswith(C.RIG_HIDE_COMMENT + " "):
+            hide = tuple(c.split()[1:])
+    return Rig(joints, bones, weights, hide)

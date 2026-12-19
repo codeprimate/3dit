@@ -30,9 +30,11 @@ from threedit.contracts import (
     JobError,
     Options,
     PersonDetector,
+    PoseDetector,
     PoseEstimator,
     Predictor,
     Renderer,
+    Rig,
     Scene,
     SceneKind,
     Segmenter,
@@ -59,6 +61,9 @@ from threedit.progress import Pipeline, Reporter
 
 if TYPE_CHECKING:
     import numpy as np
+    import trimesh
+
+    from threedit.surface import Placed
 
 log = logging.getLogger("threedit")
 
@@ -78,7 +83,7 @@ Usage
 
   A character sheet shows one character's full-body front, side and rear views,
   left to right, on a plain background; other panels (a face, a prop) are ignored.
-  3dit spots sheets by itself. The first sheet downloads about 7.2 GB of models.
+  3dit spots sheets by itself. The first sheet downloads about 7.4 GB of models.
 
 Formats (-f, --format)
   html   the scene in a page that opens in any browser (default)
@@ -101,7 +106,15 @@ Exit: 0 done · 1 an image failed · 2 usage error · 130 interrupted"""
 Outcome = Literal["written", "skipped"]
 PredictorFactory = Callable[[ModelCache], Predictor]
 RendererFactory = Callable[[], Renderer]
-SheetTool = Segmenter | Classifier | ShapePredictor | PersonDetector | PoseEstimator | Upscaler
+SheetTool = (
+    Segmenter
+    | Classifier
+    | ShapePredictor
+    | PersonDetector
+    | PoseEstimator
+    | Upscaler
+    | PoseDetector
+)
 SheetFactory = Callable[[str, ModelCache], SheetTool]  # (kind in the registry, its cache)
 
 SHEET_MODEL_TEXT = C.SHEET_MODEL_TEXT
@@ -451,16 +464,38 @@ class _Run:
         pipe.start("color")
         placed, side = surface.build(mesh, sharp_views)
         log.debug("%s: side view faces %s", name, side)
+        pipe.done(f"side view faces {side}")
+        pipe.start("rig")
+        the_rig = self.rig_for(name, mesh, placed)
         the_scene = surface.to_scene(placed)
         rep.step(name, "saving scene")
-        scene.save_scene(the_scene, scene.sheet_key(img_sha), job.ply_path, kind="sheet")
-        pipe.done(f"side view faces {side}")
+        key = scene.sheet_key(img_sha)
+        scene.save_scene(the_scene, key, job.ply_path, kind="sheet", rig=the_rig)
+        pipe.done("rigged" if the_rig is not None else "not rigged")
         output = next((k for k, _l, _t in self.sheet_stages() if k in ("page", "video")), None)
         if output is not None:
             pipe.start(output)  # the Job's result row ends the block
         what = "sheet replaced" if existing is not None else "sheet"
         ignored = f" · {extras} extra{'s' if extras != 1 else ''} ignored" if extras else ""
-        return the_scene, f"{what} · side faces {side}{ignored}"
+        rigged = " · rigged" if the_rig is not None else ""
+        return the_scene, f"{what} · side faces {side}{rigged}{ignored}"
+
+    def rig_for(self, name: str, mesh: trimesh.Trimesh, placed: Placed) -> Rig | None:
+        """The figure's rig, or None when it fails the quality gate (the reason: --verbose).
+
+        Rigging is an enhancement: only the pose model failing to load fails the Job.
+        """
+        from threedit import rig
+
+        detector = self.get_tool("pose", name)
+        self.rep.step(name, "rigging")
+        started = time.perf_counter()
+        found = rig.rig_scene(mesh, placed, detector.detect)  # type: ignore[union-attr]
+        log.debug("%s: rig stage %.1f s", name, time.perf_counter() - started)
+        if isinstance(found, rig.GateFailure):
+            log.debug("%s: not rigged: %s", name, found.reason)
+            return None
+        return found
 
     def scene_for(
         self, job: Job, name: str, img: SourceImage, focal: FocalEstimate
@@ -512,6 +547,7 @@ class _Run:
             spz.encode(job.ply_path),
             imaging.preview_jpeg(pixels),
             kind,
+            scene.read_rig(job.ply_path) if kind == "sheet" else None,
         )
         with atomic(job.output_path) as part:
             part.write_text(html, encoding="utf-8")
@@ -556,6 +592,7 @@ def amount_of(kind: str) -> str:
         "person": "202 MB",
         "landmarks": "134 MB",
         "upscale": "67 MB",
+        "pose": "186 MB",
     }
     return sizes.get(kind, "")
 
@@ -594,6 +631,10 @@ def _default_sheet_factory(kind: str, cache: ModelCache) -> SheetTool:
         from threedit.upscale import SpandrelUpscaler
 
         return SpandrelUpscaler(cache)
+    if kind == "pose":
+        from threedit.pose import RtmPose
+
+        return RtmPose(cache)
     from threedit.shape import HunyuanShapePredictor
 
     shaper = HunyuanShapePredictor(cache)

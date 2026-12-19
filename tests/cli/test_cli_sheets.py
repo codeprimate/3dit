@@ -1,6 +1,7 @@
 """Character sheets through the CLI, with fake models: routing, reuse, notes, refusals."""
 
 import json
+import logging
 import re
 
 import numpy as np
@@ -8,14 +9,14 @@ import pytest
 from fakes import Cli, FakeClassifier, FakeShapePredictor
 
 from threedit import constants as C
-from threedit import scene
+from threedit import page, scene
 
 
 @pytest.fixture
 def cli(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(C, "SHEET_POINTS", 4000)  # coloring speed, not quality, is tested here
     c = Cli(tmp_path, capsys)
-    for kind in ("shape", "segment", "classify", "person", "landmarks", "upscale"):
+    for kind in ("shape", "segment", "classify", "person", "landmarks", "upscale", "pose"):
         c.models[kind].path.write_bytes(b"\0")  # present: nothing downloads
     return c
 
@@ -181,7 +182,7 @@ def test_a_batch_of_sheets_loads_each_model_once(cli):
     r = cli.run(a, b, "-f", "mp4", "--duration", "2")
     assert r.code == 0, r.err
     loaded = sorted(cli.sheet_factory_calls)
-    assert loaded == ["classify", "landmarks", "person", "segment", "shape", "upscale"]
+    assert loaded == ["classify", "landmarks", "person", "pose", "segment", "shape", "upscale"]
 
 
 def test_terminal_shows_the_sheet_pipeline_then_one_result_row(cli, monkeypatch):
@@ -209,6 +210,7 @@ def test_terminal_shows_the_sheet_pipeline_then_one_result_row(cli, monkeypatch)
         "build surface",
         "upscale panels",
         "color",
+        "rig",
         "write page",
     ]
     assert "front · side · rear, 2 extras ignored" in block[1]
@@ -232,3 +234,113 @@ def test_sheet_like_photo_says_why_in_its_row(cli):
     r = cli.run(cli.image("hero.png", "sheet_basic.png"))
     assert r.code == 0
     assert "not a character sheet (1 full-body view)" in r.err
+
+
+def test_sheet_ships_a_rig_and_says_so(cli):
+    """Guards a rigged sheet saving without its rig, or saying nothing about it."""
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"), "-f", "ply")
+    assert r.code == 0, r.err
+    assert "· rigged" in r.err
+    rig = scene.read_rig(cli.work / "hero.ply")
+    assert rig is not None and len(rig.joints) == len(C.RIG_JOINTS)
+    assert len(rig.bones) == C.SHEET_POINTS and (rig.weights.astype(int).sum(axis=1) == 255).all()
+    assert len(cli.sheet_tools["pose"].calls) == C.RIG_VIEWS
+
+
+def test_a_sheet_that_fails_the_rig_gate_still_ships(cli, caplog):
+    """Guards an unriggable figure failing the Job, or the reason going missing."""
+    from fakes import FakePose
+
+    cli.sheet_tools["pose"] = FakePose(scatter=True)
+    with caplog.at_level(logging.DEBUG, logger="threedit"):
+        r = cli.run(cli.image("hero.png", "sheet_basic.png"))
+    assert r.code == 0, r.err
+    assert "rigged" not in r.err
+    assert scene.read_rig(cli.work / "hero.ply") is None
+    assert "hero.png: not rigged:" in caplog.text
+    assert (cli.work / "hero.html").exists()
+
+
+def test_pose_model_failure_fails_the_job_with_the_fix(cli):
+    """Guards a missing pose model saving an unrigged sheet that every rerun would reuse."""
+    cli.models["pose"].path.unlink()  # absent, and its URL cannot download
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"))
+    assert r.code == 1
+    assert "could not download the model" in r.err
+    assert not (cli.work / "hero.ply").exists()
+
+
+def _skin(html: str) -> bytes | None:
+    import base64
+    import gzip
+
+    m = re.search(r'<script id="skin" type="application/octet-stream">(.*?)</script>', html, re.S)
+    return gzip.decompress(base64.b64decode(m.group(1))) if m else None
+
+
+def test_rigged_sheet_page_carries_skeleton_and_skin(cli):
+    """Guards a rigged sheet's page losing its rig, or packing the skin Spark cannot read."""
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"))
+    assert r.code == 0, r.err
+    html = (cli.work / "hero.html").read_text()
+    rig = _page_doc(html)["rig"]
+    assert rig["format"] == C.RIG_FORMAT
+    assert [j["name"] for j in rig["joints"]] == [n for n, _p in C.RIG_JOINTS]
+    assert rig["joints"][0]["parent"] == -1
+    packed = np.frombuffer(_skin(html), "<u2").reshape(-1, C.RIG_BONES_PER_SPLAT)
+    saved = scene.read_rig(cli.work / "hero.ply")
+    assert (packed & 0xFF).astype(np.uint8).tolist() == saved.weights.tolist()
+    assert (packed >> 8).astype(np.uint8).tolist() == saved.bones.tolist()
+    found = re.search(r'<script id="motions" type="application/json">(.*?)</script>', html, re.S)
+    assert found and json.loads(found.group(1)) == page.motions()
+
+
+def test_ply_input_page_keeps_the_rig(cli):
+    """Guards `3dit hero.ply -f html` dropping the rig the .ply holds."""
+    src = cli.image("hero.png", "sheet_basic.png")
+    cli.run(src, "-f", "ply")
+    r = cli.run(cli.work / "hero.ply", "-f", "html")
+    assert r.code == 0, r.err
+    html = (cli.work / "hero.html").read_text()
+    assert "rig" in _page_doc(html) and _skin(html) is not None
+
+
+def test_unrigged_and_photo_pages_carry_no_rig(cli):
+    """Guards an unrigged page carrying an empty rig, or photo pages changing at all."""
+    from fakes import FakePose
+
+    cli.sheet_tools["pose"] = FakePose(scatter=True)
+    cli.run(cli.image("hero.png", "sheet_basic.png"))
+    cli.run(cli.image("a.png"))
+    for name in ("hero.html", "a.html"):
+        html = (cli.work / name).read_text()
+        assert "rig" not in _page_doc(html) and _skin(html) is None
+
+
+def test_hidden_legs_leave_the_walk_out_of_the_page(cli):
+    """Guards a figure in a long coat offered a walk that tears the coat between its legs."""
+    from fakes import FakePose
+
+    cli.sheet_tools["pose"] = FakePose(leg_score=C.RIG_LEG_SCORE - 0.1)
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"))
+    assert r.code == 0 and "· rigged" in r.err, r.err
+    assert _page_doc((cli.work / "hero.html").read_text())["rig"]["hide"] == ["walk"]
+    cli.sheet_tools["pose"] = FakePose()
+    plain = cli.run(cli.image("b.png", "sheet_basic.png"))
+    assert plain.code == 0
+    assert _page_doc((cli.work / "b.html").read_text())["rig"]["hide"] == []
+
+
+def test_a_rerun_reuses_the_scene_and_its_rig_and_loads_no_model(cli):
+    """Guards a second page or video rebuilding the rig, or losing it, when the scene is reused."""
+    src = cli.image("hero.png", "sheet_basic.png")
+    assert cli.run(src, "-f", "ply").code == 0
+    first = scene.read_rig(cli.work / "hero.ply")
+    cli.sheet_factory_calls.clear()
+    r = cli.run(src)
+    assert r.code == 0, r.err
+    assert cli.sheet_factory_calls == []
+    again = scene.read_rig(cli.work / "hero.ply")
+    assert first is not None and again is not None
+    np.testing.assert_array_equal(first.weights, again.weights)
+    assert "rig" in _page_doc((cli.work / "hero.html").read_text())

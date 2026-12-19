@@ -90,3 +90,15 @@ def test_unreadable_source_image_fails_the_job(cli):
     assert r.code == 1
     assert r.err.startswith("✗ a.ply  ")
     assert not (cli.work / "a.html").exists()
+
+
+def test_photo_page_keeps_its_controls_and_hides_motion(cli):
+    """Guards a photo page showing an empty Motion section or rig-only controls."""
+    r = cli.run(cli.image("a.png"))
+    assert r.code == 0, r.err
+    page = (cli.work / "a.html").read_text()
+    assert '<section id="motion" hidden>' in page  # shown only once a rig loads
+    assert '<dt class="unrigged-only">Reset view</dt>' in page
+    assert '<dt class="rig-only">Next motion</dt>' in page
+    assert ".rig-only { display: none; }" in page
+    assert 'id="motions"' not in page and 'id="skin"' not in page

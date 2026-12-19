@@ -17,7 +17,7 @@ Apple's [SHARP](https://github.com/apple/ml-sharp) model infers a photo's scene 
 - An Apple Silicon Mac with macOS 14 or later
 - [uv](https://docs.astral.sh/uv/): `curl -LsSf https://astral.sh/uv/install.sh | sh`
 - For video, ffmpeg: `brew install ffmpeg` (3dit falls back to a bundled copy)
-- About 3 GB of disk for the photo model, downloaded on first use; 7.2 GB more for character sheets, on the first sheet
+- About 3 GB of disk for the photo model, downloaded on first use; 7.4 GB more for character sheets, on the first sheet
 - For character sheets, 32 GB of memory or more (64 GB is comfortable)
 
 ## Install
@@ -76,7 +76,8 @@ A character sheet shows one character three times, side by side on a plain backg
 From a sheet, [Hunyuan3D-2mv](https://github.com/Tencent-Hunyuan/Hunyuan3D-2) builds the character's shape from the three views, then 3dit paints it with the sheet's own colors. The page turns all the way around, and `-f mp4` or `-f webm` is a seamless 360° turntable. `--angle` and `--focal` do not apply.
 
 - **Time:** about 3 minutes per new sheet on an M1 Max, with a progress bar and the time left. The scene is reused after that, like a photo's: a page or video takes seconds.
-- **First sheet:** downloads 7.2 GB: the shape model (4.9 GB), a view classifier (1.7 GB), a background remover (176 MB), a person detector (202 MB) and landmark model (134 MB) that line the side view's face up with the front's, and an upscaler (67 MB) that sharpens the paint.
+- **First sheet:** downloads 7.4 GB: the shape model (4.9 GB), a view classifier (1.7 GB), a background remover (176 MB), a person detector (202 MB) and landmark model (134 MB) that line the side view's face up with the front's, an upscaler (67 MB) that sharpens the paint, and a pose model (186 MB) that rigs the figure.
+- **Motion:** 3dit rigs the figure when it can. Its page breathes, turns its head toward you, and plays a few poses and motion-capture clips from the Motion section of the panel. A figure it cannot rig (a creature, say) stays still, and `--verbose` says why. Big motions can stretch loose clothing, such as a cape.
 - **Memory:** shaping peaks at 18–34 GB of the Mac's shared memory. 3dit keeps one large model loaded at a time.
 - **Colors:** each view is upscaled 4x (RealESRGAN) before painting, so eyes, brows and lips stay crisp. The side not shown on the sheet is painted from the side view, mirrored. On a photoreal sheet, the side view's face is first moved onto the front view's by matched landmarks (eyes, brows, mouth, chin), so the face stays single as the figure turns. Anime sheets draw profiles too far from their fronts for this, and are left as drawn.
 - **Transparent PNGs:** a sheet with its own transparency skips the background remover.
@@ -88,8 +89,10 @@ The page starts at the photo's own view and lets you look around within the limi
 | Do | How |
 |---|---|
 | Turn around the subject | Drag |
-| Zoom | Scroll or pinch |
-| Back to the start | `R` |
+| Zoom, toward the pointer | Scroll or pinch |
+| Pan | Right-drag, Shift-drag, or drag with two fingers |
+| Back to the start (and, on a moving figure, to Idle) | `R` |
+| Next pose or clip, on a moving figure | `M` |
 | Compare with the original photo | `O`, or the `3D \| Original` switch |
 | Hide the side panel | `P` |
 
@@ -97,7 +100,7 @@ Everything is inside the file: the scene, the viewer, and a copy of the original
 
 ## Models and disk
 
-The SHARP model (2.8 GB) downloads on first use, and the six sheet models (7.2 GB) on the first character sheet, all to `~/.cache/3dit/models`, or `$XDG_CACHE_HOME/3dit/models`. Each download is pinned by checksum.
+The SHARP model (2.8 GB) downloads on first use, and the seven sheet models (7.4 GB) on the first character sheet, all to `~/.cache/3dit/models`, or `$XDG_CACHE_HOME/3dit/models`. Each download is pinned by checksum.
 
 ```bash
 3dit models                 # where they are, their sizes, what each is for
@@ -105,7 +108,7 @@ The SHARP model (2.8 GB) downloads on first use, and the six sheet models (7.2 G
 3dit models clear --yes     # delete them
 ```
 
-A photo's `.ply` is 66 MB, whatever the image size; a sheet's is about 34 MB. To clean up an image, delete its files; 3dit keeps nothing else.
+A photo's `.ply` is 66 MB, whatever the image size; a sheet's is about 38 MB. To clean up an image, delete its files; 3dit keeps nothing else.
 
 ## Troubleshooting
 
@@ -138,5 +141,8 @@ uv run 3dit ...  # run from source
 | Tencent Hunyuan3D-2mv | [Tencent Hunyuan 3D 2.0 Community License](src/threedit/vendor/hy3dgen_shapegen/LICENSE). It does not apply in the EU, the UK or South Korea; using the model there is not licensed. |
 | OpenAI CLIP ViT-L/14 | MIT |
 | u2net | Apache 2.0 |
+| RTMPose-x (OpenMMLab) | Apache 2.0 |
+
+A moving figure's page carries two clips from the [CMU Graphics Lab Motion Capture Database](http://mocap.cs.cmu.edu), free for any use; [their README](src/threedit/viewer/motions/README.md) credits them.
 
 3dit includes Hunyuan3D-2's shape code, changed for Apple Silicon; [its README](src/threedit/vendor/hy3dgen_shapegen/README.md) lists the changes. Tencent Hunyuan 3D 2.0 is licensed under the Tencent Hunyuan 3D 2.0 Community License Agreement, Copyright © 2025 Tencent. All Rights Reserved. The trademark rights of "Tencent Hunyuan" are owned by Tencent or its affiliate. Tencent is not affiliated with, associated with, sponsoring, or endorsing 3dit.

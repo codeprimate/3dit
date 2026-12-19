@@ -49,6 +49,7 @@ PREVIEW_JPEG_QUALITY = 88
 VIEW_YAW_DEG = 20.0
 VIEW_PITCH_DEG = 10.0
 VIEW_ZOOM_RANGE = (0.6, 1.5)  # camera distance, as a share of the subject's depth
+VIEW_PAN = 0.1  # how far the view's center may move, as a share of the subject's depth
 
 # Model cache
 MODEL_NAME = "sharp_2572gikvuh.pt"
@@ -118,6 +119,32 @@ UPSCALE_MODEL_URL = (
 )
 UPSCALE_MODEL_SHA256 = "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1"
 UPSCALE_MODEL_SCALE = 4  # the model's own scale; verification checks it
+# RTMPose-x, Halpe-26 keypoints (Apache-2.0). OpenMMLab serves the ONNX only inside a zip;
+# the SHA-256 is the zip's, downloaded over HTTPS (2026-12-18).
+POSE_MODEL_NAME = "rtmpose-x-halpe26.onnx"
+POSE_MODEL_URL = (
+    "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/"
+    "rtmpose-x_simcc-body7_pt-body7-halpe26_700e-384x288-7fb6e239_20230606.zip"
+)
+POSE_MODEL_MEMBER = (
+    "20230831/rtmpose_onnx/rtmpose-x_simcc-body7_pt-body7-halpe26_700e-384x288-7fb6e239_20230606/"
+    "end2end.onnx"
+)
+POSE_MODEL_SHA256 = "0c33d9ba030e7011686e6a7f48fd85df383378216f2f5765ae389c1828685e68"
+# RTMPose preprocessing and decoding, as the model's own pipeline and rtmlib run them
+POSE_INPUT_SIZE = (288, 384)  # width, height
+POSE_BOX_PADDING = 1.25
+POSE_MEAN = (123.675, 116.28, 103.53)  # RGB, 0-255
+POSE_STD = (58.395, 57.12, 57.375)
+POSE_SIMCC_SPLIT = 2.0  # SimCC bins per input pixel
+# Halpe-26 keypoint order. l_ and r_ are the figure's own left and right.
+HALPE26 = (
+    "nose", "l_eye", "r_eye", "l_ear", "r_ear",
+    "l_shoulder", "r_shoulder", "l_elbow", "r_elbow", "l_wrist", "r_wrist",
+    "l_hip", "r_hip", "l_knee", "r_knee", "l_ankle", "r_ankle",
+    "head_top", "neck", "hip",
+    "l_big_toe", "r_big_toe", "l_small_toe", "r_small_toe", "l_heel", "r_heel",
+)  # fmt: skip
 # Shape prediction (Hunyuan3D-2mv -fast with FlashVDM decoding)
 SHAPE_STEPS = 30
 SHAPE_OCTREE_RESOLUTION = 380
@@ -144,8 +171,9 @@ TOES_MIN_SCORE = 0.02  # |score| below this: the feet don't say which way the si
 # The full-turn page for sheets
 SHEET_VIEW_YAW_DEG = 180.0  # 180 or more: the turn has no stop
 SHEET_VIEW_PITCH_DEG = 30.0
-SHEET_VIEW_ZOOM_RANGE = (0.3, 1.5)
-# A sheet's stages and their typical seconds on an M1 Max (2m55s in all), for the
+SHEET_VIEW_ZOOM_RANGE = (0.15, 1.5)  # close enough for a face to fill the view
+SHEET_VIEW_PAN = 0.27  # 1.8 tall at about 3.35 deep: the center reaches the head or the feet
+# A sheet's stages and their typical seconds on an M1 Max (about 3m10s in all), for the
 # plan line and the time-left estimate. Shaping's estimate switches to its own pace.
 SHEET_STAGES = (
     ("views", "find views", 15.0),
@@ -154,6 +182,7 @@ SHEET_STAGES = (
     ("surface", "build surface", 15.0),
     ("upscale", "upscale panels", 10.0),
     ("color", "color", 8.0),
+    ("rig", "rig", 10.0),
 )
 SHEET_OUTPUT_STAGES = {"html": ("page", "write page", 6.0), "video": ("video", "render video", 6.0)}
 # Sheet scenes (surface.py)
@@ -194,7 +223,7 @@ SHEET_WARP_OUTLINE_POINTS = 40  # zero-shift anchors along the panel's outline
 SHEET_WARP_ANCHOR_CLEARANCE = 0.02  # outline anchors keep this clear of a moving landmark
 SHEET_WARP_BODY_GRID = 0.05  # zero-shift anchors this far apart, from the shoulders down
 SHEET_WARP_SMOOTHING = 1.0  # the thin-plate spline's smoothing
-SHEET_PIPELINE_VERSION = 6
+SHEET_PIPELINE_VERSION = 7
 SCORE_WRONG_DELTA_E = 10.0  # bin/score-sheet: a point this far off the panel is plainly wrong
 # bin/score-sheet --contact (contact.py)
 CONTACT_ANGLES = 8  # views around the figure, from the front
@@ -203,6 +232,47 @@ CONTACT_HEAD_FRACTION = 0.2  # of the figure's height, from the top: the close-u
 CONTACT_LABEL_PX = 110  # the row-label gutter
 CONTACT_LINE_PX = 18  # a text line
 CONTACT_SUFFIX = "-contact.png"  # written beside the image
+# Rig (rig.py). Lengths marked h are fractions of the figure's height.
+RIG_VIEWS = 12  # azimuths, evenly spaced from the front
+RIG_RENDER_H = 768  # px, each detection render's height
+RIG_FIGURE_SHARE = 0.85  # of the render's height the figure fills
+RIG_BACKGROUND = 0.5  # mid-gray
+RIG_FRONT_DEG = 30.0  # views this near the front see the face: their left/right labels hold
+RIG_MIN_SCORE = 0.3  # keypoints below this score are ignored
+RIG_LEG_SCORE = 0.5  # knees and ankles scoring lower on average: legs hidden, no walk clip
+RIG_OUTLIER_ROUNDS = 3
+RIG_OUTLIER_FACTOR = 3.0  # x a keypoint's median error
+RIG_OUTLIER_MIN_PX = 6.0
+RIG_SNAP_MID = 0.06  # h: elbows and knees move at most this far onto the limb's axis
+RIG_SNAP_END = 0.05  # h: wrists and ankles
+RIG_HAND_REACH = 0.15  # h: how far past the wrist the hand may reach
+RIG_HAND_RADIUS = 0.04  # h: the hand's search cylinder
+RIG_HAND_BACK = 0.85  # hand_end sits this share of the way to the hand's far point
+RIG_HAND_SNAP = 0.03  # h
+RIG_HEAD_END_MIN = 0.05  # h: head_end at least this far above the ears
+RIG_MAX_ERR = 0.02  # h: a gated keypoint's median reprojection error
+# Hips sit under clothing, and detectors place them loosely: the worst keypoint on most test
+# sheets (1.2-2.0% h). Scattered detections miss by many times this.
+RIG_MAX_ERR_HIPS = 0.03  # h
+RIG_MIN_VIEWS = 4  # views each limb keypoint must be used in
+RIG_SYMMETRY = 0.2  # left and right bone lengths may differ by this share
+RIG_SOLVE_FACES = 60_000  # bone weights are solved on a copy simplified to this many faces
+RIG_VOXELS = 160  # interior grid cells along the figure's height, for line of sight
+RIG_SIGHT_CANDIDATES = 3  # nearest bones checked for line of sight from each vertex
+RIG_WEIGHT_HOPS = 2  # a vertex takes weight only from bones this near its own, in the tree
+RIG_BLEND_NEIGHBORS = 4  # solve-mesh vertices each splat blends its weights from
+RIG_BONES_PER_SPLAT = 4  # Spark's limit
+# Skeleton joints in file order, with parents. Tips (no weight) end in _end or _toe.
+RIG_JOINTS = (
+    ("pelvis", None), ("spine", "pelvis"), ("chest", "spine"), ("neck", "chest"),
+    ("head", "neck"), ("head_end", "head"),
+    ("l_shoulder", "chest"), ("l_elbow", "l_shoulder"), ("l_wrist", "l_elbow"),
+    ("l_hand_end", "l_wrist"),
+    ("r_shoulder", "chest"), ("r_elbow", "r_shoulder"), ("r_wrist", "r_elbow"),
+    ("r_hand_end", "r_wrist"),
+    ("l_hip", "pelvis"), ("l_knee", "l_hip"), ("l_ankle", "l_knee"), ("l_toe", "l_ankle"),
+    ("r_hip", "pelvis"), ("r_knee", "r_hip"), ("r_ankle", "r_knee"), ("r_toe", "r_ankle"),
+)  # fmt: skip
 # u2net (segment.py): its input size and ImageNet normalization, as rembg feeds it
 SEGMENT_SIZE = 320
 SEGMENT_MEAN = (0.485, 0.456, 0.406)
@@ -216,6 +286,7 @@ SHEET_MODEL_TEXT = {
     "person": "person detector",
     "landmarks": "landmark model",
     "upscale": "upscaler",
+    "pose": "pose model",
 }
 MODEL_USES = {
     "sharp": "photos",
@@ -225,6 +296,7 @@ MODEL_USES = {
     "person": "sheets",
     "landmarks": "sheets",
     "upscale": "sheets",
+    "pose": "sheets",
 }
 SAFETENSORS_HEADER_MAX_BYTES = 100 << 20  # the format's own limit
 CACHE_APP_DIR = "3dit"
@@ -234,6 +306,9 @@ DOWNLOAD_CHUNK_BYTES = 1 << 20
 # Scene file
 SCENE_FORMAT = 1
 SCENE_KEY_COMMENT = "threedit-scene-key"
+RIG_COMMENT = "threedit-rig"  # header comment: the rig format version
+RIG_FORMAT = 1
+RIG_HIDE_COMMENT = "threedit-rig-hide"  # the motions a rig's page leaves out, space-separated
 PLY_HEADER_MAX_BYTES = 64 * 1024
 
 # Encoding. Argument lists, never shell strings.

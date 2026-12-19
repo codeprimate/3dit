@@ -1,7 +1,9 @@
 """The model cache: download, verify, replace.
 
 Every download goes to `<name>.part`, is verified, then renamed over the final file.
-The final file is never touched until a new one has verified. torch and SHARP load
+The final file is never touched until a new one has verified. A model published only
+inside a zip names its `member`: the digest covers the zip as served, then the member
+replaces the part file before verification. torch and SHARP load
 only inside `default_verify`.
 """
 
@@ -9,9 +11,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import struct
 import urllib.error
 import urllib.request
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -122,6 +126,14 @@ def registry(dir: Path) -> dict[str, ModelCache]:  # noqa: A002 - the cache's ow
             verify_upscale_weights,
             C.UPSCALE_MODEL_SHA256,
         ),
+        "pose": ModelCache(
+            dir,
+            C.POSE_MODEL_URL,
+            C.POSE_MODEL_NAME,
+            verify_onnx,
+            C.POSE_MODEL_SHA256,
+            member=C.POSE_MODEL_MEMBER,
+        ),
     }
 
 
@@ -143,12 +155,14 @@ class ModelCache:
         name: str = C.MODEL_NAME,
         verify: Verify = default_verify,
         sha256: str | None = C.MODEL_SHA256,
+        member: str | None = None,  # the file to keep when the URL serves a zip
     ):
         self.dir = dir
         self.url = url
         self.name = name
         self.verify = verify
         self.sha256 = sha256  # None skips the digest check (tests serve their own bytes)
+        self.member = member
 
     @property
     def path(self) -> Path:
@@ -188,6 +202,8 @@ class ModelCache:
         with atomic(self.path, self.part):
             self._download(progress)
             self._check_digest()
+            if self.member is not None:
+                self._unpack(self.member)
             try:
                 self.verify(self.part)
             except Exception as err:
@@ -203,6 +219,16 @@ class ModelCache:
                 digest.update(chunk)
         if digest.hexdigest() != self.sha256:
             raise ModelError("downloaded file failed verification: checksum mismatch")
+
+    def _unpack(self, member: str) -> None:
+        """Replace the downloaded zip with its one named member. Nothing else is extracted."""
+        with atomic(self.part, self.dir / f".{self.name}.unpack.part") as out:
+            try:
+                with zipfile.ZipFile(self.part) as archive, archive.open(member) as src:
+                    with out.open("wb") as dst:
+                        shutil.copyfileobj(src, dst, C.DOWNLOAD_CHUNK_BYTES)
+            except (KeyError, zipfile.BadZipFile) as err:
+                raise ModelError(f"downloaded file failed verification: no {member}") from err
 
     def _download(self, progress: Progress | None) -> None:
         if not self.url.startswith(("https://", "http://")):

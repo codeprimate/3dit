@@ -8,13 +8,14 @@ with no server and no network.
 from __future__ import annotations
 
 import base64
+import gzip
 import json
 import math
 import re
 from pathlib import Path
 
 from threedit import constants as C
-from threedit.contracts import Scene, SceneKind
+from threedit.contracts import Rig, Scene, SceneKind
 
 VIEWER_DIR = Path(__file__).parent / "viewer"
 
@@ -50,9 +51,17 @@ def camera(the_scene: Scene, kind: SceneKind = "photo") -> dict[str, float]:
 def limits(kind: SceneKind = "photo") -> dict[str, float]:
     if kind == "sheet":
         yaw, pitch, zoom = C.SHEET_VIEW_YAW_DEG, C.SHEET_VIEW_PITCH_DEG, C.SHEET_VIEW_ZOOM_RANGE
+        pan = C.SHEET_VIEW_PAN
     else:
         yaw, pitch, zoom = C.VIEW_YAW_DEG, C.VIEW_PITCH_DEG, C.VIEW_ZOOM_RANGE
-    return {"yaw_deg": yaw, "pitch_deg": pitch, "zoom_min": zoom[0], "zoom_max": zoom[1]}
+        pan = C.VIEW_PAN
+    return {
+        "yaw_deg": yaw,
+        "pitch_deg": pitch,
+        "zoom_min": zoom[0],
+        "zoom_max": zoom[1],
+        "pan": pan,
+    }
 
 
 def _data_url(js: str) -> str:
@@ -70,14 +79,43 @@ def _script_text(text: str) -> str:
     return text.replace("</", "<\\/")
 
 
+def rig_doc(rig: Rig) -> dict:
+    """The skeleton for the scene JSON: each joint's name, parent and rest position."""
+    from threedit.rig import PARENTS
+
+    joints = [
+        {"name": n, "parent": int(p), "rest": [round(float(v), 5) for v in xyz]}
+        for (n, _p), p, xyz in zip(C.RIG_JOINTS, PARENTS, rig.joints, strict=True)
+    ]
+    return {"format": C.RIG_FORMAT, "joints": joints, "hide": list(rig.hide)}
+
+
+def motions() -> dict:
+    """The motion library a rigged page carries: hand-made poses and mocap clips."""
+    folder = VIEWER_DIR / "motions"
+    return {kind: json.loads((folder / f"{kind}.json").read_text()) for kind in ("poses", "clips")}
+
+
+def skin_bytes(rig: Rig) -> bytes:
+    """Spark's skin texture, gzipped: per splat, 4 x uint16 (weight | bone << 8), little-endian."""
+    import numpy as np
+
+    packed = rig.weights.astype(np.uint16) | (rig.bones.astype(np.uint16) << 8)
+    return gzip.compress(packed.astype("<u2").tobytes(), compresslevel=6, mtime=0)
+
+
 def build(
     name: str,
     view: dict[str, float],
     spz: bytes,
     original_jpeg: bytes,
     kind: SceneKind = "photo",
+    rig: Rig | None = None,
 ) -> str:
-    """The page for one scene: `view` from `camera()`, the SPZ bytes, the source JPEG."""
+    """The page for one scene: `view` from `camera()`, the SPZ bytes, the source JPEG.
+
+    A rigged sheet also carries its skeleton (in the scene JSON) and its skin.
+    """
     page = (VIEWER_DIR / "index.html").read_text()
     imports = {spec: _data_url(_module(rel)) for spec, rel in MODULES.items()}
     importmap = f'<script type="importmap">{json.dumps({"imports": imports})}</script>'
@@ -89,11 +127,20 @@ def build(
         },
         "limits": limits(kind),
     }
+    if rig is not None:
+        doc["rig"] = rig_doc(rig)
     data = (
         f'<script id="scene" type="application/json">{_script_text(json.dumps(doc))}</script>\n'
         '<script id="splats" type="application/octet-stream">'
         f"{base64.b64encode(spz).decode()}</script>\n"
     )
+    if rig is not None:
+        data += (
+            '<script id="skin" type="application/octet-stream">'
+            f"{base64.b64encode(skin_bytes(rig)).decode()}</script>\n"
+            f'<script id="motions" type="application/json">'
+            f"{_script_text(json.dumps(motions(), separators=(',', ':')))}</script>\n"
+        )
     viewer = (VIEWER_DIR / "viewer.js").read_text()
     page = _IMPORTMAP.sub(lambda _m: importmap, page, count=1)
     inline = f'<script type="module">{_script_text(viewer)}</script>'
