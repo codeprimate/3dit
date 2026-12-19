@@ -97,7 +97,7 @@ Everything is inside the file: the scene, the viewer, and a copy of the original
 
 ## Models and disk
 
-The SHARP model (2.8 GB) downloads on first use, and the three sheet models (6.8 GB) on the first character sheet, all to `~/.cache/3dit/models`, or `$XDG_CACHE_HOME/3dit/models`. Each download is pinned by checksum.
+The SHARP model (2.8 GB) downloads on first use, and the four sheet models (7.0 GB) on the first character sheet, all to `~/.cache/3dit/models`, or `$XDG_CACHE_HOME/3dit/models`. Each download is pinned by checksum.
 
 ```bash
 3dit models                 # where they are, their sizes, what each is for
@@ -138,5 +138,6 @@ uv run 3dit ...  # run from source
 | Tencent Hunyuan3D-2mv | [Tencent Hunyuan 3D 2.0 Community License](src/threedit/vendor/hy3dgen_shapegen/LICENSE). It does not apply in the EU, the UK or South Korea; using the model there is not licensed. |
 | OpenAI CLIP ViT-L/14 | MIT |
 | u2net | Apache 2.0 |
+| RTMPose-x (OpenMMLab) | Apache 2.0 |
 
 3dit includes Hunyuan3D-2's shape code, changed for Apple Silicon; [its README](src/threedit/vendor/hy3dgen_shapegen/README.md) lists the changes. Tencent Hunyuan 3D 2.0 is licensed under the Tencent Hunyuan 3D 2.0 Community License Agreement, Copyright © 2025 Tencent. All Rights Reserved. The trademark rights of "Tencent Hunyuan" are owned by Tencent or its affiliate. Tencent is not affiliated with, associated with, sponsoring, or endorsing 3dit.

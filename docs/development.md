@@ -28,7 +28,7 @@ uv tool install --editable .       # the global `3dit`; follows source edits
 | `uv run 3dit ...` | Run the CLI from source. |
 | `bin/test` | Lint, then unit and CLI tests. |
 | `bin/test unit\|cli\|gpu\|ops\|all` | One layer, or everything (`all` leaves out `sheet`). |
-| `bin/test sheet` | Character-sheet models on MPS. The first run downloads about 6.8 GB. |
+| `bin/test sheet` | Character-sheet models on MPS. The first run downloads about 7.0 GB. |
 | `bin/test cov` | Line coverage of the unit, CLI and GPU tests, with missed lines (about 2 min). |
 | `bin/lint [--fix]` | ruff check and format check; `--fix` applies both. |
 | `bin/audit` | Security lint (ruff `S`) and dependency advisories (`pip-audit`). |
@@ -54,12 +54,14 @@ Pure planning code needs no GPU. Only `predict.py` and `render.py` import torch,
 | `paths.py` | Output paths, collisions, `.part` names, the model cache dir. |
 | `imaging.py` | Decode any Pillow-readable image (HEIC included), EXIF orientation and focal length. |
 | `scene.py` | Scene key, header-only key read, PLY load and atomic save. |
-| `models.py` | Model cache: download, SHA-256 and load verification, clear, refresh; `registry()` lists every model. |
+| `models.py` | Model cache: download, SHA-256 and load verification, clear, refresh; `registry()` lists every model. A model served inside a zip names its one member, and only that file is kept. |
 | `plan.py` | Output size, depth quantiles, camera poses, the crop. |
 | `predict.py` | SHARP on MPS (a copy of SHARP's `predict_image`). |
 | `sheet.py` | Character sheets, pure: the gate, the not-background mask, components, assignment, the toes test. |
 | `segment.py` | u2net through onnxruntime: an opaque sheet's mask. rembg's preprocessing, without rembg. |
 | `classify.py` | CLIP ViT-L/14's image encoder: full-body view or extra. Prompt embeddings live in `clip/`. |
+| `rig.py` | Rigging, pure: renders the colored surface from 12 sides, places Halpe-26 keypoints in 3D, fixes left and right, builds and snaps the 22-joint skeleton, and gates it. Then bone-heat weights on a simplified copy of the mesh, with line of sight through a voxel grid of its inside, and each splat's top 4 as uint8. |
+| `pose.py` | RTMPose-x (Halpe-26) through onnxruntime: body keypoints in one figure's box, for rigging. The model's own crop and SimCC decoding, without rtmlib or OpenCV. |
 | `shape.py` | Character sheets: Hunyuan3D-2mv `-fast` on MPS, three views to a mesh; mesh cleanup. |
 | `surface.py` | Mesh and views to a scene: facing by silhouette, coloring, flat Gaussians, the scene camera. |
 | `clip/` | CLIP's vision config and the stored prompt embeddings (`tests/fixtures/make_clip_prompts.py` writes them). |

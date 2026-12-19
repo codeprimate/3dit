@@ -72,6 +72,7 @@ def test_models_listing_and_json_shape(cli):
         f"{C.SHAPE_MODEL_NAME:<{width}}  {'not downloaded':<14}  for sheets",
         f"{C.SEGMENT_MODEL_NAME:<{width}}  {'not downloaded':<14}  for sheets",
         f"{C.CLASSIFY_MODEL_NAME:<{width}}  {'not downloaded':<14}  for sheets",
+        f"{C.POSE_MODEL_NAME:<{width}}  {'not downloaded':<14}  for sheets",
     ]
     doc = json.loads(cli.run("models", "--json").out)
     absent = {"present": False, "bytes": 0, "for": "sheets"}
@@ -82,6 +83,7 @@ def test_models_listing_and_json_shape(cli):
             {"name": C.SHAPE_MODEL_NAME, **absent},
             {"name": C.SEGMENT_MODEL_NAME, **absent},
             {"name": C.CLASSIFY_MODEL_NAME, **absent},
+            {"name": C.POSE_MODEL_NAME, **absent},
         ],
     }
     cli.cache.path.unlink()
@@ -173,6 +175,7 @@ def test_cli_d2a_real_doctor_reports_every_check(cli):
         "shape_model",
         "segment_model",
         "classify_model",
+        "pose_model",
         "model_dir",
     ]
     sheets = [c for c in json.loads(r.out)["checks"] if c["name"].endswith("_model")]

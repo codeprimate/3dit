@@ -29,6 +29,10 @@ dependencies = [
     "scipy>=1.18.1",
     "pyyaml>=6.0.5",
     "safetensors>=0.8.0",
+    # Rigging: mesh cross-sections (trimesh hands them to shapely), and the
+    # simplified mesh bone weights are solved on (trimesh's quadric decimation)
+    "shapely>=2.2.0",
+    "fast-simplification>=0.2.0",
 ]
 
 [project.scripts]

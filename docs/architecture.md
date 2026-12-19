@@ -123,6 +123,7 @@ flowchart LR
 | [Hunyuan3D-2mv](https://huggingface.co/tencent/Hunyuan3D-2mv) `-fast` | code `f8db630` (vendored), weights `3a761b5` | Three views to a mesh, for character sheets |
 | [CLIP](https://huggingface.co/openai/clip-vit-large-patch14) ViT-L/14 | `32bd642` | Image encoder only: full-body view or extra |
 | [u2net](https://github.com/xuebinqin/U-2-Net) | rembg's ONNX file | Background removal, through onnxruntime (no rembg) |
+| [RTMPose-x](https://github.com/open-mmlab/mmpose/tree/main/projects/rtmpose) Halpe-26 | OpenMMLab's ONNX, 2023-06-06 | Body keypoints for rigging, through onnxruntime (no rtmlib) |
 | [metalsplat](https://github.com/tchauffi/metalsplat) | v0.3.0 | Gaussian rasterizer on Metal; SHARP's own renderer needs CUDA |
 | PyTorch | 2.16 | Tensors on the Apple GPU (MPS), under both of the above |
 | ffmpeg | Homebrew, or the bundled imageio-ffmpeg | H.264 and VP9 encoding |

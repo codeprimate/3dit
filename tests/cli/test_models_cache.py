@@ -1,9 +1,11 @@
 """Model cache: a bad or partial download replacing a good model, or leaving a .part behind."""
 
 import hashlib
+import io
 import json
 import struct
 import threading
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -20,6 +22,19 @@ from threedit.models import (
 )
 
 PAYLOAD = bytes(range(256)) * 4  # 1 KB
+MEMBER = "release/model/end2end.onnx"
+
+
+def _zip(**members: bytes) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+ZIP = _zip(**{MEMBER: PAYLOAD, "release/model/README.txt": b"other"})
+ROUTES = {"/model.pt": PAYLOAD, "/model.zip": ZIP, "/junk.zip": PAYLOAD}
 
 
 @pytest.fixture
@@ -29,13 +44,14 @@ def server():
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802 - http.server's name
             hits.append(self.path)
-            if self.path != "/model.pt":
+            body = ROUTES.get(self.path)
+            if body is None:
                 self.send_error(404)
                 return
             self.send_response(200)
-            self.send_header("Content-Length", str(len(PAYLOAD)))
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(PAYLOAD)
+            self.wfile.write(body)
 
         def log_message(self, *args):
             pass
@@ -254,3 +270,41 @@ def test_registry_names_are_distinct(tmp_path):
     assert set(reg) == set(C.MODEL_USES)
     assert len({c.name for c in reg.values()}) == len(reg)
     assert {c.dir for c in reg.values()} == {tmp_path}
+
+
+def _zip_cache(tmp_path, base, path="/model.zip", member=MEMBER, verify=lambda p: None):
+    digest = hashlib.sha256(ROUTES[path]).hexdigest()
+    return ModelCache(tmp_path / "models", base + path, "pose.onnx", verify, digest, member=member)
+
+
+def _leftovers(cache):
+    return sorted(p.name for p in cache.dir.iterdir() if p.name != cache.name)
+
+
+def test_zip_member_becomes_the_model(tmp_path, server):
+    """Guards a zipped model landing as the zip itself, or verify seeing the zip."""
+    base, _ = server
+    seen = []
+    cache = _zip_cache(tmp_path, base, verify=lambda p: seen.append(p.read_bytes()))
+    assert cache.ensure().read_bytes() == PAYLOAD
+    assert seen == [PAYLOAD]
+    assert _leftovers(cache) == []
+
+
+def test_zip_without_the_member_leaves_nothing(tmp_path, server):
+    """Guards a changed archive layout leaving part files or a wrong model behind."""
+    base, _ = server
+    cache = _zip_cache(tmp_path, base, member="release/other.onnx")
+    with pytest.raises(ModelError, match="no release/other.onnx"):
+        cache.refresh()
+    assert not cache.path.exists()
+    assert _leftovers(cache) == []
+
+
+def test_download_that_is_not_a_zip_leaves_nothing(tmp_path, server):
+    """Guards a non-zip at a zip URL crashing instead of failing verification."""
+    base, _ = server
+    cache = _zip_cache(tmp_path, base, path="/junk.zip")
+    with pytest.raises(ModelError, match="failed verification"):
+        cache.refresh()
+    assert _leftovers(cache) == []

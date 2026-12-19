@@ -163,6 +163,16 @@ class Classifier(Protocol):
     def release(self) -> None: ...
 
 
+class PoseDetector(Protocol):
+    def detect(
+        self, rgb: np.ndarray, box: tuple[float, float, float, float]
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Halpe-26 keypoints in one figure's (x0, y0, x1, y1) box: (26, 2) pixels, (26,) scores."""
+        ...
+
+    def release(self) -> None: ...
+
+
 class UsageError(Exception):
     """Bad arguments or paths. The run exits 2 before any Job starts."""
 

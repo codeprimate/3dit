@@ -88,6 +88,32 @@ CLASSIFY_BODY_PROMPTS = 3
 SEGMENT_MODEL_NAME = "u2net.onnx"
 SEGMENT_MODEL_URL = "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2net.onnx"
 SEGMENT_MODEL_SHA256 = "8d10d2f3bb75ae3b6d527c77944fc5e7dcd94b29809d47a739a7a728a912b491"
+# RTMPose-x, Halpe-26 keypoints (Apache-2.0). OpenMMLab serves the ONNX only inside a zip;
+# the SHA-256 is the zip's, downloaded over HTTPS (2026-12-18).
+POSE_MODEL_NAME = "rtmpose-x-halpe26.onnx"
+POSE_MODEL_URL = (
+    "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/"
+    "rtmpose-x_simcc-body7_pt-body7-halpe26_700e-384x288-7fb6e239_20230606.zip"
+)
+POSE_MODEL_MEMBER = (
+    "20230831/rtmpose_onnx/rtmpose-x_simcc-body7_pt-body7-halpe26_700e-384x288-7fb6e239_20230606/"
+    "end2end.onnx"
+)
+POSE_MODEL_SHA256 = "0c33d9ba030e7011686e6a7f48fd85df383378216f2f5765ae389c1828685e68"
+# RTMPose preprocessing and decoding, as the model's own pipeline and rtmlib run them
+POSE_INPUT_SIZE = (288, 384)  # width, height
+POSE_BOX_PADDING = 1.25
+POSE_MEAN = (123.675, 116.28, 103.53)  # RGB, 0-255
+POSE_STD = (58.395, 57.12, 57.375)
+POSE_SIMCC_SPLIT = 2.0  # SimCC bins per input pixel
+# Halpe-26 keypoint order. l_ and r_ are the figure's own left and right.
+HALPE26 = (
+    "nose", "l_eye", "r_eye", "l_ear", "r_ear",
+    "l_shoulder", "r_shoulder", "l_elbow", "r_elbow", "l_wrist", "r_wrist",
+    "l_hip", "r_hip", "l_knee", "r_knee", "l_ankle", "r_ankle",
+    "head_top", "neck", "hip",
+    "l_big_toe", "r_big_toe", "l_small_toe", "r_small_toe", "l_heel", "r_heel",
+)  # fmt: skip
 # Shape prediction (Hunyuan3D-2mv -fast with FlashVDM decoding)
 SHAPE_STEPS = 30
 SHAPE_OCTREE_RESOLUTION = 380
@@ -148,6 +174,42 @@ SHEET_DISC_THICKNESS = 0.12
 SHEET_OPACITY = 0.98
 SHEET_KIND_COMMENT = "threedit-scene-kind"
 SHEET_PIPELINE_VERSION = 2
+# Rig (rig.py). Lengths marked h are fractions of the figure's height.
+RIG_VIEWS = 12  # azimuths, evenly spaced from the front
+RIG_RENDER_H = 768  # px, each detection render's height
+RIG_FIGURE_SHARE = 0.85  # of the render's height the figure fills
+RIG_BACKGROUND = 0.5  # mid-gray
+RIG_FRONT_DEG = 30.0  # views this near the front see the face: their left/right labels hold
+RIG_MIN_SCORE = 0.3  # keypoints below this score are ignored
+RIG_OUTLIER_ROUNDS = 3
+RIG_OUTLIER_FACTOR = 3.0  # x a keypoint's median error
+RIG_OUTLIER_MIN_PX = 6.0
+RIG_SNAP_MID = 0.06  # h: elbows and knees move at most this far onto the limb's axis
+RIG_SNAP_END = 0.05  # h: wrists and ankles
+RIG_HAND_REACH = 0.15  # h: how far past the wrist the hand may reach
+RIG_HAND_RADIUS = 0.04  # h: the hand's search cylinder
+RIG_HAND_BACK = 0.85  # hand_end sits this share of the way to the hand's far point
+RIG_HAND_SNAP = 0.03  # h
+RIG_HEAD_END_MIN = 0.05  # h: head_end at least this far above the ears
+RIG_MAX_ERR = 0.02  # h: a gated keypoint's median reprojection error
+RIG_MIN_VIEWS = 4  # views each limb keypoint must be used in
+RIG_SYMMETRY = 0.2  # left and right bone lengths may differ by this share
+RIG_SOLVE_FACES = 60_000  # bone weights are solved on a copy simplified to this many faces
+RIG_VOXELS = 160  # interior grid cells along the figure's height, for line of sight
+RIG_SIGHT_CANDIDATES = 3  # nearest bones checked for line of sight from each vertex
+RIG_BLEND_NEIGHBORS = 4  # solve-mesh vertices each splat blends its weights from
+RIG_BONES_PER_SPLAT = 4  # Spark's limit
+# Skeleton joints in file order, with parents. Tips (no weight) end in _end or _toe.
+RIG_JOINTS = (
+    ("pelvis", None), ("spine", "pelvis"), ("chest", "spine"), ("neck", "chest"),
+    ("head", "neck"), ("head_end", "head"),
+    ("l_shoulder", "chest"), ("l_elbow", "l_shoulder"), ("l_wrist", "l_elbow"),
+    ("l_hand_end", "l_wrist"),
+    ("r_shoulder", "chest"), ("r_elbow", "r_shoulder"), ("r_wrist", "r_elbow"),
+    ("r_hand_end", "r_wrist"),
+    ("l_hip", "pelvis"), ("l_knee", "l_hip"), ("l_ankle", "l_knee"), ("l_toe", "l_ankle"),
+    ("r_hip", "pelvis"), ("r_knee", "r_hip"), ("r_ankle", "r_knee"), ("r_toe", "r_ankle"),
+)  # fmt: skip
 # u2net (segment.py): its input size and ImageNet normalization, as rembg feeds it
 SEGMENT_SIZE = 320
 SEGMENT_MEAN = (0.485, 0.456, 0.406)
@@ -158,8 +220,15 @@ SHEET_MODEL_TEXT = {
     "shape": "shape model",
     "segment": "background model",
     "classify": "view classifier",
+    "pose": "pose model",
 }
-MODEL_USES = {"sharp": "photos", "shape": "sheets", "segment": "sheets", "classify": "sheets"}
+MODEL_USES = {
+    "sharp": "photos",
+    "shape": "sheets",
+    "segment": "sheets",
+    "classify": "sheets",
+    "pose": "sheets",
+}
 SAFETENSORS_HEADER_MAX_BYTES = 100 << 20  # the format's own limit
 CACHE_APP_DIR = "3dit"
 DOWNLOAD_TIMEOUT_S = 30
