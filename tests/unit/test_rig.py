@@ -177,6 +177,20 @@ def test_each_gate_check_fails_alone(figure, change, expected):
     assert reason is not None and reason.startswith(expected)
 
 
+def test_hips_get_a_looser_error_limit_than_limbs(figure):
+    """Guards a correct rig failing on a hip, which detectors place loosely under clothing."""
+    joints = rig.build(figure, TRUE)
+    px = C.RIG_RENDER_H * C.RIG_FIGURE_SHARE
+    between = (C.RIG_MAX_ERR + C.RIG_MAX_ERR_HIPS) / 2 * px  # past a limb's limit, within a hip's
+    err, n = np.full(26, 2.0), np.full(26, 12)
+    err[rig.KEY["r_hip"]] = between
+    assert rig.gate(figure, joints, err, n) is None
+    err[rig.KEY["r_hip"]] = 1.2 * C.RIG_MAX_ERR_HIPS * px
+    assert (rig.gate(figure, joints, err, n) or "").startswith("r_hip: reprojection error")
+    err[rig.KEY["r_hip"]], err[rig.KEY["r_knee"]] = 2.0, between
+    assert (rig.gate(figure, joints, err, n) or "").startswith("r_knee: reprojection error")
+
+
 def _fake_detector(mesh, keypoints):
     """Projects fixed keypoints through the same cameras, in the order skeleton() asks."""
     cams, calls = rig.views(mesh), []

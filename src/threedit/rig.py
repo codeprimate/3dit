@@ -288,11 +288,14 @@ def build(mesh: trimesh.Trimesh, X: np.ndarray) -> np.ndarray:
 
 def gate(mesh: trimesh.Trimesh, joints: np.ndarray, err: np.ndarray, n: np.ndarray) -> str | None:
     """Why this skeleton should not ship, or None when it passes every check."""
-    limit = C.RIG_MAX_ERR * C.RIG_RENDER_H * C.RIG_FIGURE_SHARE
+    px = C.RIG_RENDER_H * C.RIG_FIGURE_SHARE
+    limits = {
+        k: (C.RIG_MAX_ERR_HIPS if k.endswith("_hip") else C.RIG_MAX_ERR) * px for k in GATED_KEYS
+    }
     for name in GATED_KEYS:
         e = err[KEY[name]]
-        if not np.isfinite(e) or e > limit:
-            return f"{name}: reprojection error {e:.1f} px (limit {limit:.1f})"
+        if not np.isfinite(e) or e > limits[name]:
+            return f"{name}: reprojection error {e:.1f} px (limit {limits[name]:.1f})"
     for name in LIMB_KEYS:
         if n[KEY[name]] < C.RIG_MIN_VIEWS:
             return f"{name}: seen in {n[KEY[name]]} views (need {C.RIG_MIN_VIEWS})"
@@ -307,7 +310,7 @@ def gate(mesh: trimesh.Trimesh, joints: np.ndarray, err: np.ndarray, n: np.ndarr
         right = np.linalg.norm(joints[JOINT[f"r_{b}"]] - joints[JOINT[f"r_{a}"]])
         if abs(left - right) > C.RIG_SYMMETRY * max(left, right):
             return f"{a}-{b} bones differ: {left:.3f} left, {right:.3f} right"
-    worst = max(GATED_KEYS, key=lambda k: err[KEY[k]])
+    worst = max(GATED_KEYS, key=lambda k: err[KEY[k]] / limits[k])
     sym = max(
         abs(
             np.linalg.norm(joints[JOINT[f"l_{b}"]] - joints[JOINT[f"l_{a}"]])
@@ -321,7 +324,7 @@ def gate(mesh: trimesh.Trimesh, joints: np.ndarray, err: np.ndarray, n: np.ndarr
         "worst left/right bone mismatch %.0f%% (limit %.0f%%)",
         worst,
         err[KEY[worst]],
-        limit,
+        limits[worst],
         min(n[KEY[k]] for k in LIMB_KEYS),
         C.RIG_MIN_VIEWS,
         100 * sym,
