@@ -11,7 +11,7 @@ Usage: bin/test [unit|cli|gpu|sheet|ops|cov|all]
   unit    pytest tests/unit
   cli     pytest tests/cli
   gpu     pytest -m gpu       (needs MPS and the model)
-  sheet   pytest -m sheet     (character-sheet models; first run downloads about 7.1 GB)
+  sheet   pytest -m sheet     (character-sheet models; first run downloads about 7.2 GB)
   ops     pytest -m ops       (slow environment checks)
   cov     line coverage of unit, cli and gpu tests (needs MPS and the model)
   all     lint, then pytest with every marker but sheet

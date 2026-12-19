@@ -3,8 +3,9 @@ run as `bin/score-sheet sheet.png`.
 
 It reads the sheet scene 3dit saved beside the image: every flat Gaussian sits on the
 surface, its disc facing along the normal, so the surface comes back without the shape
-model. The views are found again (u2net and CLIP, a few seconds), the surface is recolored
-with `surface.color_points`, and each panel is compared with the color of the points it sees:
+model. The views are found again (u2net and CLIP, a few seconds) and upscaled as the CLI
+upscales them. The surface is recolored with `surface.color_points`, and each panel is
+compared with the color of the points it sees:
 
 - **reproduce**: colored from every view. Blending, ghosting and misregistration show here.
 - **held out**: colored without this panel. How well the other views predict it.
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
         PoseEstimator,
         Renderer,
         Segmenter,
+        Upscaler,
     )
 
 # Linear sRGB to CIE XYZ, and the D65 white point (IEC 61966-2-1).
@@ -220,6 +222,7 @@ class _Models:
         self._classifier: Classifier | None = None
         self._person: PersonDetector | None = None
         self._pose: PoseEstimator | None = None
+        self._upscaler: Upscaler | None = None
 
     def _cache(self, kind: str):
         cache = self.caches[kind]
@@ -255,11 +258,19 @@ class _Models:
             self._pose = DwposeEstimator(self._cache("landmarks"))
         return self._pose
 
+    def upscaler(self) -> Upscaler:
+        if self._upscaler is None:
+            from threedit.upscale import SpandrelUpscaler
+
+            self._upscaler = SpandrelUpscaler(self._cache("upscale"))
+        return self._upscaler
+
 
 def score_image(path: Path, models: _Models, contact: Renderer | None = None) -> str:
     """The image's score table. With a renderer, also writes `<stem>-contact.png` beside
-    the image: the saved scene against the current coloring (contact.py)."""
-    from threedit import imaging, scene
+    the image: the saved scene against the current coloring (contact.py). Every panel
+    lookup, the truth's included, uses the upscaled panels."""
+    from threedit import imaging, scene, upscale
 
     img = imaging.load_image(path)
     ply = path.with_suffix(".ply")
@@ -268,6 +279,11 @@ def score_image(path: Path, models: _Models, contact: Renderer | None = None) ->
     views = find_views(img, segmenter, models.classifier(), models.person(), models.pose())
     if views is None:
         raise JobError("no front, side and rear views found")
+    upscaler = models.upscaler()
+    try:
+        views = upscale.upscale_views(views, upscaler)
+    finally:
+        upscaler.release()
     saved = scene.load_scene(ply)
     g = saved[0]
     points, normals = surface_from_scene(

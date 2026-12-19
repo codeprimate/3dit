@@ -28,7 +28,7 @@ uv tool install --editable .       # the global `3dit`; follows source edits
 | `uv run 3dit ...` | Run the CLI from source. |
 | `bin/test` | Lint, then unit and CLI tests. |
 | `bin/test unit\|cli\|gpu\|ops\|all` | One layer, or everything (`all` leaves out `sheet`). |
-| `bin/test sheet` | Character-sheet models on MPS. The first run downloads about 7.1 GB. |
+| `bin/test sheet` | Character-sheet models on MPS. The first run downloads about 7.2 GB. |
 | `bin/test cov` | Line coverage of the unit, CLI and GPU tests, with missed lines (about 2 min). |
 | `bin/lint [--fix]` | ruff check and format check; `--fix` applies both. |
 | `bin/audit` | Security lint (ruff `S`) and dependency advisories (`pip-audit`). |
@@ -62,6 +62,7 @@ Pure planning code needs no GPU. Only `predict.py` and `render.py` import torch,
 | `segment.py` | u2net through onnxruntime: an opaque sheet's mask. rembg's preprocessing, without rembg. |
 | `landmarks.py` | YOLOX person boxes and DWPose's 133 keypoints through onnxruntime. rtmlib's pre- and post-processing in NumPy, without OpenCV or rtmlib. |
 | `warp.py` | The landmark warp: a thin-plate spline that moves the side view's face onto the front's, and the gate that skips drawn styles. |
+| `upscale.py` | RealESRGAN_x4plus through easyupscaler's `SpandrelBackend` (extra architectures off; they need `torch.jit.script`): the views upscaled 4x for coloring only, alpha by Lanczos, landmarks scaled. |
 | `classify.py` | CLIP ViT-L/14's image encoder: full-body view or extra. Prompt embeddings live in `clip/`. |
 | `shape.py` | Character sheets: Hunyuan3D-2mv `-fast` on MPS, three views to a mesh; mesh cleanup. |
 | `surface.py` | Mesh and views to a scene: facing by silhouette, coloring, flat Gaussians, the scene camera. |

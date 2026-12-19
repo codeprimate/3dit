@@ -107,6 +107,10 @@ DWPose landmarks on the front and side panels measured the second face directly.
 
 Without jaw points Asta (anime) needs only 3.5%, so the gate sits at 2.75%, between the photoreal sheets (1.3–2%) and the anime ones (Asta 3.5%, Honey 5.3%). Two photoreal and two anime sheets is a thin basis for that line; recheck it on more sheets. "Reproduce" ΔE on a warped side panel rises (Lincoln 0.8 to 3.2), because the score compares against the unwarped panel. Judge the warp by its contact sheet.
 
+### 4d. Upscaled panels: adopted (2026-12-18, pipeline 6)
+
+The paint looked low-res: a panel is about 350 × 1000 px, and each of 600k points takes its nearest pixel. RealESRGAN_x4plus now upscales the three panels 4x before coloring (`upscale.py`); the alpha is resized by Lanczos and the landmarks scaled. It runs through easyupscaler's `SpandrelBackend` with spandrel-extra-arches off, since those fail to import on torch 2.16. Eyes, brows, lips and skin come out much crisper on the same points. It adds about 9 s per sheet on the M1 Max, and coloring on the larger panels about 1 s. Registration time is unchanged, since it works on a fixed-size silhouette. Shape, view finding and landmarks keep the original panels. `bin/score-sheet` scores against the upscaled panels too, so its numbers compare within a run but not with older ones.
+
 ### 3. Even out the views before blending
 
 Fit a per-view color correction (a 3×3 matrix or per-channel gain and offset, in linear RGB) so views agree on the points they share. Solve by least squares over the overlap band, with the front view fixed. Waechter's "global seam leveling" is the fuller version: a smooth per-vertex offset field that zeroes color jumps at seams. Either one goes with option 2.

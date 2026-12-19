@@ -38,6 +38,7 @@ from threedit.contracts import (
     Segmenter,
     ShapePredictor,
     SourceImage,
+    Upscaler,
     UsageError,
     Views,
 )
@@ -77,7 +78,7 @@ Usage
 
   A character sheet shows one character's full-body front, side and rear views,
   left to right, on a plain background; other panels (a face, a prop) are ignored.
-  3dit spots sheets by itself. The first sheet downloads about 7.1 GB of models.
+  3dit spots sheets by itself. The first sheet downloads about 7.2 GB of models.
 
 Formats (-f, --format)
   html   the scene in a page that opens in any browser (default)
@@ -100,7 +101,7 @@ Exit: 0 done · 1 an image failed · 2 usage error · 130 interrupted"""
 Outcome = Literal["written", "skipped"]
 PredictorFactory = Callable[[ModelCache], Predictor]
 RendererFactory = Callable[[], Renderer]
-SheetTool = Segmenter | Classifier | ShapePredictor | PersonDetector | PoseEstimator
+SheetTool = Segmenter | Classifier | ShapePredictor | PersonDetector | PoseEstimator | Upscaler
 SheetFactory = Callable[[str, ModelCache], SheetTool]  # (kind in the registry, its cache)
 
 SHEET_MODEL_TEXT = C.SHEET_MODEL_TEXT
@@ -417,7 +418,7 @@ class _Run:
         self, job: Job, name: str, views: Views, extras: int, existing: object, img_sha: str
     ) -> tuple[Scene, str]:
         """Shape, color and save a sheet's scene. Refuses a foreign PLY without --force."""
-        from threedit import surface
+        from threedit import surface, upscale
 
         if existing is scene.FOREIGN and not self.options.force:
             raise JobError(
@@ -440,8 +441,15 @@ class _Run:
 
         mesh = shaper.predict(views, on_step)  # type: ignore[union-attr]
         pipe.done()
+        pipe.start("upscale")
+        upscaler: Upscaler = self.get_tool("upscale", name)  # type: ignore[assignment]
+        try:
+            sharp_views = upscale.upscale_views(views, upscaler)  # only coloring sees these
+        finally:
+            upscaler.release()
+        pipe.done(f"{upscaler.scale}x")
         pipe.start("color")
-        placed, side = surface.build(mesh, views)
+        placed, side = surface.build(mesh, sharp_views)
         log.debug("%s: side view faces %s", name, side)
         the_scene = surface.to_scene(placed)
         rep.step(name, "saving scene")
@@ -547,6 +555,7 @@ def amount_of(kind: str) -> str:
         "segment": "176 MB",
         "person": "202 MB",
         "landmarks": "134 MB",
+        "upscale": "67 MB",
     }
     return sizes.get(kind, "")
 
@@ -581,6 +590,10 @@ def _default_sheet_factory(kind: str, cache: ModelCache) -> SheetTool:
         from threedit.landmarks import DwposeEstimator
 
         return DwposeEstimator(cache)
+    if kind == "upscale":
+        from threedit.upscale import SpandrelUpscaler
+
+        return SpandrelUpscaler(cache)
     from threedit.shape import HunyuanShapePredictor
 
     shaper = HunyuanShapePredictor(cache)

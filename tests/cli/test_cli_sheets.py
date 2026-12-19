@@ -15,7 +15,7 @@ from threedit import scene
 def cli(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(C, "SHEET_POINTS", 4000)  # coloring speed, not quality, is tested here
     c = Cli(tmp_path, capsys)
-    for kind in ("shape", "segment", "classify", "person", "landmarks"):
+    for kind in ("shape", "segment", "classify", "person", "landmarks", "upscale"):
         c.models[kind].path.write_bytes(b"\0")  # present: nothing downloads
     return c
 
@@ -38,6 +38,22 @@ def test_sheet_writes_a_full_turn_page_and_a_sheet_ply(cli):
     assert doc["limits"]["yaw_deg"] >= 180
     views = cli.sheet_tools["shape"].calls[0]
     assert views.front.shape[0] > views.front.shape[1]  # a figure crop, not the whole sheet
+
+
+def test_only_coloring_sees_the_upscaled_panels(cli, monkeypatch):
+    """Guards the shape model getting upscaled panels, or coloring getting the originals."""
+    from threedit import surface
+
+    colored = []
+    real_build = surface.build
+    monkeypatch.setattr(surface, "build", lambda mesh, v: colored.append(v) or real_build(mesh, v))
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"))
+    assert r.code == 0, r.err
+    shaped, up = cli.sheet_tools["shape"].calls[0], cli.sheet_tools["upscale"]
+    for field in ("front", "side", "rear"):
+        h, w = getattr(shaped, field).shape[:2]
+        assert getattr(colored[0], field).shape == (h * up.scale, w * up.scale, 4)
+    assert len(up.calls) == 3 and up.released >= 1
 
 
 def test_rerun_reuses_the_sheet_without_loading_any_model(cli):
@@ -165,7 +181,7 @@ def test_a_batch_of_sheets_loads_each_model_once(cli):
     r = cli.run(a, b, "-f", "mp4", "--duration", "2")
     assert r.code == 0, r.err
     loaded = sorted(cli.sheet_factory_calls)
-    assert loaded == ["classify", "landmarks", "person", "segment", "shape"]
+    assert loaded == ["classify", "landmarks", "person", "segment", "shape", "upscale"]
 
 
 def test_terminal_shows_the_sheet_pipeline_then_one_result_row(cli, monkeypatch):
@@ -191,6 +207,7 @@ def test_terminal_shows_the_sheet_pipeline_then_one_result_row(cli, monkeypatch)
         "load shape model",
         "shape",
         "build surface",
+        "upscale panels",
         "color",
         "write page",
     ]

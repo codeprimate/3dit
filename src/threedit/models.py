@@ -83,6 +83,15 @@ def verify_onnx_zip(path: Path) -> None:
     onnxruntime.InferenceSession(onnx_in_zip(path), providers=["CPUExecutionProvider"])
 
 
+def verify_upscale_weights(path: Path) -> None:
+    """Load the checkpoint on the CPU with spandrel: an image model at the expected scale."""
+    from threedit.upscale import load_model
+
+    scale = load_model(path, "cpu").scale
+    if scale != C.UPSCALE_MODEL_SCALE:
+        raise ModelError(f"unexpected weights: scale {scale}")
+
+
 def registry(dir: Path) -> dict[str, ModelCache]:  # noqa: A002 - the cache's own name
     """Every model 3dit can download, by kind (C.MODEL_USES). All share one folder."""
     return {
@@ -105,6 +114,13 @@ def registry(dir: Path) -> dict[str, ModelCache]:  # noqa: A002 - the cache's ow
         ),
         "landmarks": ModelCache(
             dir, C.LANDMARK_MODEL_URL, C.LANDMARK_MODEL_NAME, verify_onnx, C.LANDMARK_MODEL_SHA256
+        ),
+        "upscale": ModelCache(
+            dir,
+            C.UPSCALE_MODEL_URL,
+            C.UPSCALE_MODEL_NAME,
+            verify_upscale_weights,
+            C.UPSCALE_MODEL_SHA256,
         ),
     }
 

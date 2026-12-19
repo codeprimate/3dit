@@ -110,6 +110,14 @@ SHEET_LANDMARK_PAD = 0.15  # white border around a panel, of its long side, befo
 SEGMENT_MODEL_NAME = "u2net.onnx"
 SEGMENT_MODEL_URL = "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2net.onnx"
 SEGMENT_MODEL_SHA256 = "8d10d2f3bb75ae3b6d527c77944fc5e7dcd94b29809d47a739a7a728a912b491"
+# The panel upscaler (upscale.py): RealESRGAN_x4plus through easyupscaler's spandrel backend.
+# Only coloring sees the upscaled panels. SHA-256 computed on download (2026-12-18).
+UPSCALE_MODEL_NAME = "RealESRGAN_x4plus.pth"
+UPSCALE_MODEL_URL = (
+    "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/" + UPSCALE_MODEL_NAME
+)
+UPSCALE_MODEL_SHA256 = "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1"
+UPSCALE_MODEL_SCALE = 4  # the model's own scale; verification checks it
 # Shape prediction (Hunyuan3D-2mv -fast with FlashVDM decoding)
 SHAPE_STEPS = 30
 SHAPE_OCTREE_RESOLUTION = 380
@@ -137,13 +145,14 @@ TOES_MIN_SCORE = 0.02  # |score| below this: the feet don't say which way the si
 SHEET_VIEW_YAW_DEG = 180.0  # 180 or more: the turn has no stop
 SHEET_VIEW_PITCH_DEG = 30.0
 SHEET_VIEW_ZOOM_RANGE = (0.3, 1.5)
-# A sheet's stages and their typical seconds on an M1 Max (2m45s in all), for the
+# A sheet's stages and their typical seconds on an M1 Max (2m55s in all), for the
 # plan line and the time-left estimate. Shaping's estimate switches to its own pace.
 SHEET_STAGES = (
     ("views", "find views", 15.0),
     ("model", "load shape model", 25.0),
     ("shaping", "shape", 105.0),
     ("surface", "build surface", 15.0),
+    ("upscale", "upscale panels", 10.0),
     ("color", "color", 8.0),
 )
 SHEET_OUTPUT_STAGES = {"html": ("page", "write page", 6.0), "video": ("video", "render video", 6.0)}
@@ -185,7 +194,7 @@ SHEET_WARP_OUTLINE_POINTS = 40  # zero-shift anchors along the panel's outline
 SHEET_WARP_ANCHOR_CLEARANCE = 0.02  # outline anchors keep this clear of a moving landmark
 SHEET_WARP_BODY_GRID = 0.05  # zero-shift anchors this far apart, from the shoulders down
 SHEET_WARP_SMOOTHING = 1.0  # the thin-plate spline's smoothing
-SHEET_PIPELINE_VERSION = 5
+SHEET_PIPELINE_VERSION = 6
 SCORE_WRONG_DELTA_E = 10.0  # bin/score-sheet: a point this far off the panel is plainly wrong
 # bin/score-sheet --contact (contact.py)
 CONTACT_ANGLES = 8  # views around the figure, from the front
@@ -206,6 +215,7 @@ SHEET_MODEL_TEXT = {
     "classify": "view classifier",
     "person": "person detector",
     "landmarks": "landmark model",
+    "upscale": "upscaler",
 }
 MODEL_USES = {
     "sharp": "photos",
@@ -214,6 +224,7 @@ MODEL_USES = {
     "classify": "sheets",
     "person": "sheets",
     "landmarks": "sheets",
+    "upscale": "sheets",
 }
 SAFETENSORS_HEADER_MAX_BYTES = 100 << 20  # the format's own limit
 CACHE_APP_DIR = "3dit"

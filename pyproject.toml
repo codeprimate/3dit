@@ -29,6 +29,8 @@ dependencies = [
     "scipy>=1.18.1",
     "pyyaml>=6.0.5",
     "safetensors>=0.8.0",
+    # Sheet panels are upscaled before coloring: the owner's easyupscaler (spandrel).
+    "easyupscaler @ git+https://github.com/codeprimate/easyupscaler@e34b2a55bff8b855ba8947b42e9f8b05e1ebbffd",
 ]
 
 [project.scripts]

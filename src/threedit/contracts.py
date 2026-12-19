@@ -191,6 +191,21 @@ class PoseEstimator(Protocol):
     def release(self) -> None: ...
 
 
+class Upscaler(Protocol):
+    @property
+    def scale(self) -> int:
+        """How many times larger each side comes out."""
+        ...
+
+    def upscale(self, rgb: np.ndarray) -> np.ndarray:
+        """(H, W, 3) uint8 to (H * scale, W * scale, 3) uint8."""
+        ...
+
+    def release(self) -> None:
+        """Empty the GPU cache. The model stays loaded."""
+        ...
+
+
 class UsageError(Exception):
     """Bad arguments or paths. The run exits 2 before any Job starts."""
 

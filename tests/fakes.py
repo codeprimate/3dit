@@ -141,6 +141,22 @@ class FakePoseEstimator:
         pass
 
 
+class FakeUpscaler:
+    """Repeats each pixel `scale` times each way: the right size, no model."""
+
+    def __init__(self, scale: int = 2):
+        self.scale = scale
+        self.calls: list[tuple[int, int]] = []  # each input's (H, W)
+        self.released = 0
+
+    def upscale(self, rgb: np.ndarray) -> np.ndarray:
+        self.calls.append(rgb.shape[:2])
+        return rgb.repeat(self.scale, axis=0).repeat(self.scale, axis=1)
+
+    def release(self) -> None:
+        self.released += 1
+
+
 def figure_mesh():
     """A standing capsule, +Y up, with a nose toward +Z: what the shape model would give."""
     import trimesh
@@ -207,6 +223,7 @@ class Cli:
             "shape": FakeShapePredictor(),
             "person": FakePersonDetector(),
             "landmarks": FakePoseEstimator(),
+            "upscale": FakeUpscaler(),
         }
         self.sheet_factory_calls: list[str] = []
         self.capsys = capsys

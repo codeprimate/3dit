@@ -49,7 +49,8 @@ flowchart TD
     D --> H["Hunyuan3D-2mv -fast: 30 steps,<br/>FlashVDM decode, a mesh"]
     H --> F["Facing: silhouette fit at ±90°"]
     F --> R["Landmark warp: the side view's<br/>face onto the front's (photoreal)"]
-    R --> O["Color 600k surface points<br/>from the views"]
+    R --> U["Upscale the views 4x<br/>(RealESRGAN, coloring only)"]
+    U --> O["Color 600k surface points<br/>from the views"]
     O --> W["Flat Gaussians, saved as sheet.ply"]
     W --> S
     S -- html --> X[("full-turn page")]
@@ -59,6 +60,7 @@ flowchart TD
 - **Views.** Front, side and rear are the three left-most components that CLIP's image encoder calls full-body views. Extras (a face, a prop) can sit anywhere, even between two views. Views may differ in size and height: each is cropped to its own figure.
 - **Facing.** The shape model needs to know which way the side view faces. A silhouette test guesses first: toes stick out ahead of the ankles. After shaping, the mesh's silhouette at +90° and −90° is compared with the side view, and the better fit decides. A wrong guess barely changes the shape.
 - **Color.** Hunyuan3D-2mv's texture stage needs CUDA, so 3dit paints the shape itself. Each surface point is projected into each view (orthographic). Each view is fitted to the mesh by a short search over scale and offset that best overlays the mesh's silhouette on the view's mask, starting from aligned centroids so stray hair or a floor shadow can't skew it. Then a per-row stretch lines each band of rows' outer edges up with the mask's, within limits: a sheet's views rarely agree on proportions, and a head drawn less deep than the mesh would put the side view's eye and nose on the mesh's cheek. A point's color blends the views that see it, weighted by how squarely they face it and how far it lies inside the view's mask. A depth test keeps hidden points from taking a view's color, and each mask is eroded so a pale edge halo stays off. The side the sheet does not show takes the side view, mirrored, only where no real view reaches.
+- **Upscaled views.** Each point takes its view's nearest pixel, so a view at its drawn size (about 350 × 1000 px) paints eyes and lips in blocks. RealESRGAN_x4plus upscales each view 4x before coloring; its mask is resized by Lanczos and its landmarks scaled. The shape model, view finding and landmarks keep the originals. `bin/score-sheet` scores against the same upscaled views.
 - **Known limit.** Views are placed at exactly 0°, 90° and 180°. A "side" view drawn a little toward three-quarters paints its face slightly onto the hair. Neither outlines nor flat cartoon colors pin the true angle down reliably (both were tried).
 - **Landmark warp.** A sheet's side view rarely draws the eye, brow and mouth where its front view puts them on the mesh: about 4.5 cm apart on a photoreal sheet, so at 45°, where the two views blend, the figure shows two faces. YOLOX (trained on HumanArt, so it finds drawn figures) boxes the figure, and DWPose marks 133 whole-body keypoints on the front and side views, through onnxruntime with rtmlib's pre- and post-processing ported to NumPy. Each front landmark goes to its mesh point and then to a side-view pixel. A thin-plate spline moves the side view's lookup so its own landmark lands there; zero-shift anchors along the outline, at the nose tip and over the body below the shoulders keep the rest in place. Eyes, eye corners, brow ends, mouth corners and the chin are used; the jaw and ears dragged hair across the head and stay off. Anime sheets draw profiles their front views do not match (shifts of 3.5% of the height and more, against 1.3–2% for photoreal ones), and warping that far tears faces: a sheet whose largest shift passes 2.75% stays unwarped.
 - **Scene.** 600,000 flat discs on the surface, in SHARP's PLY format with a `threedit-scene-kind sheet` comment. The figure is 1.8 units tall, facing the camera; the scene camera frames the whole turn.
@@ -128,6 +130,7 @@ flowchart LR
 | [u2net](https://github.com/xuebinqin/U-2-Net) | rembg's ONNX file | Background removal, through onnxruntime (no rembg) |
 | [YOLOX-l HumanArt](https://github.com/open-mmlab/mmpose/tree/main/projects/rtmpose) | OpenMMLab's ONNX `ce1d7a62` | Person box for the landmark model, through onnxruntime |
 | [DWPose-l](https://github.com/IDEA-Research/DWPose) | `dw-ll_ucoco_384.onnx`, revision `1a71441` | 133 whole-body landmarks, through onnxruntime (no rtmlib) |
+| [RealESRGAN_x4plus](https://github.com/xinntao/Real-ESRGAN) | release v0.1.0 | 4x upscale of the views before coloring, through [easyupscaler](https://github.com/codeprimate/easyupscaler)'s spandrel backend, extra architectures off |
 | [metalsplat](https://github.com/tchauffi/metalsplat) | v0.3.0 | Gaussian rasterizer on Metal; SHARP's own renderer needs CUDA |
 | PyTorch | 2.16 | Tensors on the Apple GPU (MPS), under both of the above |
 | ffmpeg | Homebrew, or the bundled imageio-ffmpeg | H.264 and VP9 encoding |
@@ -176,8 +179,9 @@ Character sheets, on an M1 Max that was busy with other work, so these are upper
 | Landmarks, front and side views | about 2 s, plus 1 s to load |
 | Loading the sheet models | about 36 s |
 | Shaping: 30 diffusion steps, then the surface | about 3.5 s a step; about 2 min in all |
-| Facing, landmark warp and color | about 6 s |
-| A new sheet, end to end (html) | 2m45s |
+| Upscaling the three views 4x | about 9 s |
+| Facing, landmark warp and color | about 7 s |
+| A new sheet, end to end (html) | 2m55s |
 | A 360° turntable from the saved scene | about 3 s |
 
 Shaping peaks at 18–34 GB of shared memory. A sheet's `.ply` is about 34 MB and its page about 17 MB.
