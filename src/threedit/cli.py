@@ -366,6 +366,7 @@ class _Run:
             plain = sheet.background_mask(img.pixels)
             if plain is not None:
                 alpha = sheet.add_missed_shapes(alpha, plain)
+                alpha = sheet.drop_open_background(alpha, img.pixels)
         found = sheet.components(img.pixels, alpha)
         classifier = self.get_tool("classify", name)
         self.rep.step(name, "telling views from extras")

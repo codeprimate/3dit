@@ -40,7 +40,7 @@ flowchart TD
     K -- yes --> S["Load the scene"]
     K -- no --> G{"Gate: 3+ figures<br/>on a plain background?"}
     G -- no --> P["Photo path (SHARP)"]
-    G -- yes --> M["Mask: the image's alpha, else u2net,<br/>plus shapes it missed; guide lines removed"]
+    G -- yes --> M["Mask: the image's alpha, else u2net,<br/>plus shapes it missed, minus background<br/>joined to the frame; guide lines removed"]
     M --> C["Components, left to right"]
     C --> L{"CLIP: 3+ full-body<br/>views?"}
     L -- no --> P

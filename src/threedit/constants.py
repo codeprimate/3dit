@@ -125,6 +125,7 @@ SHEET_MIN_FIGURES = 3  # front, side, rear
 SHEET_JOIN_FRACTION = 0.01  # of the short side: gaps this small join pieces (a cape, a held prop)
 SHEET_SPECK_FRACTION = 0.005  # of the area: smaller components are noise
 SHEET_ALPHA_CUTOFF = 127
+SHEET_BACKGROUND_DIFF = 20  # this close to the background color and joined to the frame: background
 SHEET_MISSED_OVERLAP = 0.05  # a background-mask shape u2net covers less than this is a missed extra
 SHEET_LINE_MAX_THICKNESS = 0.005  # of the short side: guide lines are thinner than this
 SHEET_LINE_MIN_LENGTH = 0.15  # of the width (or height): a row's thin pixels, in all, on a line
@@ -182,7 +183,7 @@ SHEET_WARP_OUTLINE_POINTS = 40  # zero-shift anchors along the panel's outline
 SHEET_WARP_ANCHOR_CLEARANCE = 0.02  # outline anchors keep this clear of a moving landmark
 SHEET_WARP_BODY_GRID = 0.05  # zero-shift anchors this far apart, from the shoulders down
 SHEET_WARP_SMOOTHING = 1.0  # the thin-plate spline's smoothing
-SHEET_PIPELINE_VERSION = 3
+SHEET_PIPELINE_VERSION = 4
 SCORE_WRONG_DELTA_E = 10.0  # bin/score-sheet: a point this far off the panel is plainly wrong
 # bin/score-sheet --contact (contact.py)
 CONTACT_ANGLES = 8  # views around the figure, from the front

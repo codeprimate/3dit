@@ -149,6 +149,7 @@ def find_views(
         plain = sheet.background_mask(img.pixels)
         if plain is not None:
             alpha = sheet.add_missed_shapes(alpha, plain)
+            alpha = sheet.drop_open_background(alpha, img.pixels)
     found = sheet.components(img.pixels, alpha)
     assigned = sheet.assign(found, classifier.is_body([c.rgba for c in found]) if found else [])
     if assigned is None:
