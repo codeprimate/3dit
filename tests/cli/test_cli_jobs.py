@@ -485,3 +485,18 @@ def test_summary_only_for_several_inputs(cli):
     rows = two.err.splitlines()
     assert rows[-2] == ""
     assert re.fullmatch(r"1 written · 1 skipped · \d+\.\ds", rows[-1])
+
+
+def test_missing_dependency_says_to_reinstall(tmp_path, capsys):
+    """Guards a stale `uv tool` install failing with a bare import error."""
+    from fakes import Cli
+
+    cli = Cli(tmp_path, capsys)
+
+    def stale(cache):
+        raise ModuleNotFoundError("No module named 'onnxruntime'", name="onnxruntime")
+
+    r = cli.run(cli.image("a.png"), predictor_factory=stale)
+    assert r.code == 1
+    assert "onnxruntime is missing" in r.err and "uv tool install --reinstall --editable" in r.err
+    assert "try --verbose" not in r.err

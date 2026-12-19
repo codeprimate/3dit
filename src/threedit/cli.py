@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Literal
 from threedit import __version__, doctor, imaging, plan, scene
 from threedit import constants as C
 from threedit.contracts import (
+    Classifier,
     FocalEstimate,
     Job,
     JobError,
@@ -31,12 +32,16 @@ from threedit.contracts import (
     Predictor,
     Renderer,
     Scene,
+    SceneKind,
+    Segmenter,
+    ShapePredictor,
     SourceImage,
     UsageError,
+    Views,
 )
 from threedit.doctor import CheckFn
 from threedit.encode import Encoder, FfmpegNotFound, find_ffmpeg
-from threedit.models import ModelCache, ModelError
+from threedit.models import ModelCache, ModelError, registry
 from threedit.paths import (
     atomic,
     check_collisions,
@@ -47,7 +52,7 @@ from threedit.paths import (
     resolve_outputs,
     tilde,
 )
-from threedit.progress import Reporter
+from threedit.progress import Pipeline, Reporter
 
 if TYPE_CHECKING:
     import numpy as np
@@ -59,6 +64,7 @@ MPS_MISSING = "MPS is not available; 3dit needs an Apple Silicon Mac with macOS 
 SMEAR_WARNING = "edges may smear at this angle; try a lower --angle"
 
 HELP = """3dit turns a photo into a 3D scene you can look around, or a video that swings around it.
+A character sheet becomes a full figure you can turn all the way around.
 
 Usage
   3dit [-f FORMAT] [options] IMAGE...
@@ -66,6 +72,10 @@ Usage
 
   Each IMAGE gets IMAGE.ply (the 3D scene, reused on later runs) and IMAGE.FORMAT.
   A .ply can stand in for its image.
+
+  A character sheet shows one character's full-body front, side and rear views,
+  left to right, on a plain background; other panels (a face, a prop) are ignored.
+  3dit spots sheets by itself. The first sheet downloads about 6.8 GB of models.
 
 Formats (-f, --format)
   html   the scene in a page that opens in any browser (default)
@@ -75,9 +85,10 @@ Formats (-f, --format)
 
 Options
   -o, --output PATH   file (one image) or folder [beside each image]
-  --angle DEG         video swing, side to side, 0.5–15 [6]
+  --angle DEG         video swing, side to side, 0.5–15 [6]; photos only
   --duration SEC      video loop length, 2–30 [6]
-  --focal MM          35 mm-equivalent focal length [EXIF, else 50]
+  --focal MM          35 mm-equivalent focal length [EXIF, else 50]; photos only
+  --as sheet|photo    treat every image as a character sheet, or as a photo [detect]
   --force             replace existing outputs
   --verbose           debug logs and tracebacks
   --version, -h, --help
@@ -87,6 +98,11 @@ Exit: 0 done · 1 an image failed · 2 usage error · 130 interrupted"""
 Outcome = Literal["written", "skipped"]
 PredictorFactory = Callable[[ModelCache], Predictor]
 RendererFactory = Callable[[], Renderer]
+SheetTool = Segmenter | Classifier | ShapePredictor
+SheetFactory = Callable[[str, ModelCache], SheetTool]  # (kind in the registry, its cache)
+
+SHEET_MODEL_TEXT = C.SHEET_MODEL_TEXT
+NOT_A_SHEET = "found {n} full-body views; a sheet needs front, side and rear, left to right"
 
 
 # --- argument parsing ----------------------------------------------------------------------
@@ -117,6 +133,7 @@ def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
     parser.add_argument("--duration", default=None)
     parser.add_argument("--focal", dest="focal", default=None)
     parser.add_argument("-o", "--output", type=Path, default=None)
+    parser.add_argument("--as", dest="as_kind", default=None)
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--version", action="store_true")
@@ -138,6 +155,10 @@ def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
         opts["duration"] = _range_arg("--duration", ns.duration, C.DURATION_RANGE)
     if ns.focal is not None:
         opts["focal_35mm"] = _range_arg("--focal", ns.focal, C.FOCAL_RANGE)
+    if ns.as_kind is not None:
+        if ns.as_kind.lower() not in ("sheet", "photo"):
+            raise UsageError("--as must be sheet or photo")
+        opts["as_kind"] = ns.as_kind.lower()
     return Options(
         inputs=ns.images,
         output=ns.output,
@@ -170,17 +191,24 @@ class _Run:
         predictor_factory: PredictorFactory,
         renderer_factory: RendererFactory,
         ffmpeg: str | None,
-        cache: ModelCache,
+        models: dict[str, ModelCache],
+        sheet_factory: SheetFactory,
     ):
         self.options = options
         self.rep = reporter
         self.predictor_factory = predictor_factory
         self.renderer_factory = renderer_factory
         self.ffmpeg = ffmpeg
-        self.cache = cache
+        self.models = models
+        self.cache = models["sharp"]
+        self.sheet_factory = sheet_factory
         self.predictor: Predictor | None = None
         self.renderer: Renderer | None = None
         self.model_error: str | None = None
+        self.tools: dict[str, SheetTool] = {}  # sheet models, by registry kind
+        self.pipe: Pipeline | None = None  # the current sheet's plan; None for a photo
+        self.photo_note = ""  # why an image that looked like a sheet became a photo
+        self.tool_errors: dict[str, str] = {}
         self.written: list[Path] = []  # every output this run wrote, for stdout
 
     def get_predictor(self, name: str) -> Predictor:
@@ -190,16 +218,53 @@ class _Run:
         if self.model_error is not None:
             raise JobError(self.model_error)
         rep = self.rep
+        self.unload_shape()  # one large model on the GPU at a time
         try:
             if not self.cache.path.is_file():
                 rep.note(f"downloading model (first run only) to {tilde(self.cache.dir)}")
-                self.cache.ensure(lambda done, total: _download(rep, name, done, total))
+                self.cache.ensure(
+                    lambda done, total: rep.transfer(name, "downloading model", done, total)
+                )
             rep.step(name, "loading model")
             self.predictor = self.predictor_factory(self.cache)
         except ModelError as err:
             self.model_error = str(err)
             raise JobError(self.model_error) from err
         return self.predictor
+
+    def get_tool(self, kind: str, name: str) -> SheetTool:
+        """Download (first sheet), then build one sheet model. At most once per run, unless
+        the shape model is unloaded to make room for SHARP."""
+        if kind in self.tools:
+            return self.tools[kind]
+        if kind in self.tool_errors:
+            raise JobError(self.tool_errors[kind])
+        rep, cache, what = self.rep, self.models[kind], SHEET_MODEL_TEXT[kind]
+        if kind == "shape" and self.predictor is not None:
+            self.predictor.release()
+            self.predictor = None  # one large model on the GPU at a time
+            _empty_gpu()
+        try:
+            if not cache.path.is_file():
+                rep.note(
+                    f"downloading {what}, {amount_of(kind)} (first character sheet only) "
+                    f"to {tilde(cache.dir)}"
+                )
+                label = f"downloading {what}"
+                cache.ensure(lambda done, total: rep.transfer(name, label, done, total))
+            rep.step(name, f"loading {what}")
+            self.tools[kind] = self.sheet_factory(kind, cache)
+        except ModelError as err:
+            self.tool_errors[kind] = str(err)
+            raise JobError(str(err)) from err
+        return self.tools[kind]
+
+    def unload_shape(self) -> None:
+        shape = self.tools.pop("shape", None)
+        if shape is not None:
+            shape.release()
+            del shape
+            _empty_gpu()
 
     def get_renderer(self) -> Renderer:
         if self.renderer is None:
@@ -208,7 +273,7 @@ class _Run:
 
     def release_gpu(self) -> None:
         """Empty the GPU cache, after a failed Job too (an out-of-memory leaves it full)."""
-        for holder in (self.renderer, self.predictor):
+        for holder in (self.renderer, self.predictor, *self.tools.values()):
             if holder is not None:
                 holder.release()
 
@@ -216,6 +281,7 @@ class _Run:
         """Run one Job: the scene, then the output. "written" or "skipped"; failure raises."""
         opts, rep, out = self.options, self.rep, job.output_path
         started = time.monotonic()
+        self.pipe, self.photo_note = None, ""
         for path in {out, job.ply_path}:
             part_path(path).unlink(missing_ok=True)  # from a run that was killed
         if out.exists() and not opts.force:
@@ -225,20 +291,148 @@ class _Run:
         if is_scene(job.input_path):
             rep.step(name, "loading scene")
             the_scene, note = scene.load_scene(job.ply_path), f"from {job.ply_path.name}"
+            kind = scene.read_kind(job.ply_path)
             pixels = None  # the page loads the image beside the .ply
         else:
             img = imaging.load_image(job.input_path)
-            focal = imaging.resolve_focal(img.exif, opts.focal_35mm)
-            the_scene, note = self.scene_for(job, name, img, focal)
             pixels = img.pixels
+            the_scene, note, kind = self.sheet_or_photo(job, name, img)
 
+        if kind == "sheet":
+            ignored = [
+                flag
+                for flag, set_ in (
+                    ("--angle", opts.angle != C.ANGLE_DEFAULT),
+                    ("--focal", opts.focal_35mm is not None),
+                )
+                if set_
+            ]
+            if ignored and opts.format != "ply":
+                note += f" · {' and '.join(ignored)} ignored for sheets"
         if opts.format == "html":
-            self.write_page(job, name, the_scene, pixels)
+            self.write_page(job, name, the_scene, pixels, kind)
         elif opts.format in C.VIDEO_FORMATS:
-            self.render_video(job, name, the_scene)
+            self.render_video(job, name, the_scene, kind)
         rep.written(name, out.name, out.stat().st_size, time.monotonic() - started, note)
         self.written.append(out)
         return "written"
+
+    def sheet_or_photo(self, job: Job, name: str, img: SourceImage) -> tuple[Scene, str, SceneKind]:
+        """Route one image: reuse a scene whose key matches, else detect a sheet, else a photo."""
+        opts = self.options
+        focal = imaging.resolve_focal(img.exif, opts.focal_35mm)
+        existing = scene.read_key(job.ply_path)
+        renew = opts.format == "ply" and opts.force
+        if opts.as_kind != "photo":
+            key = scene.sheet_key(img.sha256)
+            if existing == key and not renew:
+                try:
+                    return scene.load_scene(job.ply_path), "sheet reused", "sheet"
+                except Exception:  # noqa: BLE001 - any unreadable PLY is replaced
+                    self.rep.warn(name, f"{job.ply_path.name} unreadable; building it again")
+            photo_reusable = existing == scene.scene_key(img.sha256, focal.f_35mm)
+            if opts.as_kind == "sheet" or not photo_reusable:
+                found = self.find_views(name, img)
+                if found is not None:
+                    views, extras = found
+                    made = self.sheet_for(job, name, views, extras, existing, img.sha256)
+                    return (*made, "sheet")
+        the_scene, note = self.scene_for(job, name, img, focal)
+        if self.photo_note:
+            note += f" · {self.photo_note}"
+        return the_scene, note, "photo"
+
+    def find_views(self, name: str, img: SourceImage) -> tuple[Views, int] | None:
+        """The sheet's front, side and rear views, or None for a photo.
+
+        With --as sheet, an image that is not a sheet fails the Job instead.
+        """
+        import numpy as np
+
+        from threedit import sheet
+
+        forced = self.options.as_kind == "sheet"
+        self.rep.step(name, "looking for a character sheet")
+        if not forced and not sheet.looks_like_sheet(img.pixels, img.alpha):
+            return None
+        self.pipe = self.rep.begin_pipeline(name, "character sheet", self.sheet_stages())
+        self.pipe.start("views")
+        alpha = img.alpha
+        if alpha is None:
+            segmenter = self.get_tool("segment", name)
+            self.rep.step(name, "removing the background")
+            alpha = segmenter.alpha(img.pixels)  # type: ignore[union-attr]
+            plain = sheet.background_mask(img.pixels)
+            if plain is not None:
+                alpha = np.maximum(alpha, plain)
+        found = sheet.components(img.pixels, alpha)
+        classifier = self.get_tool("classify", name)
+        self.rep.step(name, "telling views from extras")
+        is_body = classifier.is_body([c.rgba for c in found]) if found else []  # type: ignore[union-attr]
+        for c, body in zip(found, is_body, strict=True):
+            log.debug("%s: component %s %s", name, c.bbox, "body" if body else "extra")
+        views = sheet.assign(found, is_body)
+        if views is None:
+            if forced:
+                raise JobError(NOT_A_SHEET.format(n=sum(is_body)))
+            self.rep.end_pipeline(name)
+            self.pipe = None
+            n = sum(is_body)
+            self.photo_note = f"not a character sheet ({n} full-body view{'s' if n != 1 else ''})"
+            return None
+        ignored = f", {views.extras} extra{'s' if views.extras != 1 else ''} ignored"
+        self.pipe.done("front · side · rear" + (ignored if views.extras else ""))
+        guess = sheet.side_guess(sheet.toes_score(views.side.rgba[..., 3]))
+        log.debug("%s: toes test says the side view faces %s", name, guess)
+        return Views(views.front.rgba, views.side.rgba, views.rear.rgba, guess), views.extras
+
+    def sheet_stages(self) -> list[tuple[str, str, float]]:
+        """The sheet pipeline's stages for this run's format, with typical seconds."""
+        fmt = self.options.format
+        out = C.SHEET_OUTPUT_STAGES.get("video" if fmt in C.VIDEO_FORMATS else fmt)
+        return [*C.SHEET_STAGES, *([out] if out else [])]
+
+    def sheet_for(
+        self, job: Job, name: str, views: Views, extras: int, existing: object, img_sha: str
+    ) -> tuple[Scene, str]:
+        """Shape, color and save a sheet's scene. Refuses a foreign PLY without --force."""
+        from threedit import surface
+
+        if existing is scene.FOREIGN and not self.options.force:
+            raise JobError(
+                f"{job.ply_path.name} exists and was not made by 3dit; move it or use --force"
+            )
+        rep = self.rep
+        pipe = self.pipe or rep.begin_pipeline(name, "character sheet", self.sheet_stages())
+        pipe.start("model")
+        loaded, present = "shape" in self.tools, self.models["shape"].path.is_file()
+        shaper = self.get_tool("shape", name)
+        pipe.done("already loaded" if loaded else "" if present else "downloaded")
+        pipe.start("shaping")
+
+        def on_step(done: int, total: int) -> None:
+            if done < total:
+                rep.progress(name, "shaping", done, total)
+            else:
+                pipe.done()
+                pipe.start("surface")
+
+        mesh = shaper.predict(views, on_step)  # type: ignore[union-attr]
+        pipe.done()
+        pipe.start("color")
+        side = surface.side_facing(mesh, views.side[..., 3], views.side_label)
+        log.debug("%s: side view faces %s", name, side)
+        placed = surface.build(mesh, views, side)
+        the_scene = surface.to_scene(placed)
+        rep.step(name, "saving scene")
+        scene.save_scene(the_scene, scene.sheet_key(img_sha), job.ply_path, kind="sheet")
+        pipe.done(f"side view faces {side}")
+        output = next((k for k, _l, _t in self.sheet_stages() if k in ("page", "video")), None)
+        if output is not None:
+            pipe.start(output)  # the Job's result row ends the block
+        what = "sheet replaced" if existing is not None else "sheet"
+        ignored = f" · {extras} extra{'s' if extras != 1 else ''} ignored" if extras else ""
+        return the_scene, f"{what} · side faces {side}{ignored}"
 
     def scene_for(
         self, job: Job, name: str, img: SourceImage, focal: FocalEstimate
@@ -272,7 +466,9 @@ class _Run:
         scene.save_scene(predicted, key, job.ply_path)
         return predicted, f"{what} · {focal_text}"
 
-    def write_page(self, job: Job, name: str, the_scene: Scene, pixels: np.ndarray | None) -> None:
+    def write_page(
+        self, job: Job, name: str, the_scene: Scene, pixels: np.ndarray | None, kind: SceneKind
+    ) -> None:
         """The self-contained html page. `pixels` is the source image, or None for a .ply input."""
         from threedit import page, spz
 
@@ -283,19 +479,29 @@ class _Run:
             pixels = imaging.load_image(source).pixels
         self.rep.step(name, "writing page")
         html = page.build(
-            name, page.camera(the_scene), spz.encode(job.ply_path), imaging.preview_jpeg(pixels)
+            name,
+            page.camera(the_scene, kind),
+            spz.encode(job.ply_path),
+            imaging.preview_jpeg(pixels),
+            kind,
         )
         with atomic(job.output_path) as part:
             part.write_text(html, encoding="utf-8")
 
-    def render_video(self, job: Job, name: str, the_scene: Scene) -> None:
-        """Plan the swing from the scene's own camera, then render every frame into ffmpeg."""
+    def render_video(self, job: Job, name: str, the_scene: Scene, kind: SceneKind) -> None:
+        """Plan the swing (a photo) or the turn (a sheet) from the scene's own camera, then
+        render every frame into ffmpeg."""
         rep = self.rep
         renderer = self.get_renderer()
         renderer.prepare(the_scene)
-        render_plan, capped = plan.make_plan(the_scene, self.options.angle, self.options.duration)
-        if capped:
-            rep.warn(name, SMEAR_WARNING)
+        if kind == "sheet":
+            render_plan = plan.turntable_plan(the_scene, self.options.duration)
+        else:
+            render_plan, capped = plan.make_plan(
+                the_scene, self.options.angle, self.options.duration
+            )
+            if capped:
+                rep.warn(name, SMEAR_WARNING)
         log.debug("%s: plan %s", name, render_plan)
 
         n = render_plan.n_frames
@@ -314,11 +520,37 @@ class _Run:
             rep.step(name, "finishing video")
 
 
-def _download(rep: Reporter, name: str, done: int, total: int | None) -> None:
-    if total:
-        rep.progress(name, "downloading model", done // 1_000_000, total // 1_000_000, " MB")
-    else:
-        rep.step(name, f"downloading model {done / 1e6:.0f} MB")
+def amount_of(kind: str) -> str:
+    return {"shape": "4.9 GB", "classify": "1.7 GB", "segment": "176 MB"}.get(kind, "")
+
+
+def _empty_gpu() -> None:
+    import gc
+
+    gc.collect()
+    try:
+        import torch
+
+        torch.mps.empty_cache()
+    except Exception:  # noqa: BLE001, S110 - nothing to empty without MPS
+        pass
+
+
+def _default_sheet_factory(kind: str, cache: ModelCache) -> SheetTool:
+    """The real sheet models. The shape model loads here, so a damaged file fails once."""
+    if kind == "segment":
+        from threedit.segment import U2NetSegmenter
+
+        return U2NetSegmenter(cache)
+    if kind == "classify":
+        from threedit.classify import ClipClassifier
+
+        return ClipClassifier(cache)
+    from threedit.shape import HunyuanShapePredictor
+
+    shaper = HunyuanShapePredictor(cache)
+    shaper.load()
+    return shaper
 
 
 def _default_mps() -> bool:
@@ -365,6 +597,8 @@ def run(
     mps_available: Callable[[], bool] | bool = _default_mps,
     ffmpeg: str | None = None,
     cache: ModelCache | None = None,
+    models: dict[str, ModelCache] | None = None,
+    sheet_factory: SheetFactory = _default_sheet_factory,
 ) -> int:
     """Run every Job in order. Returns the exit code: 0, 1, 2 or 130."""
     pairs = resolve_outputs(options.inputs, options.output, options.format)
@@ -390,9 +624,10 @@ def run(
         return _environment_error(f"cannot create {where}: {err.strerror or err}")
 
     rep = _reporter(options.inputs, [out for out, _ply in pairs])
-    state = _Run(
-        options, rep, predictor_factory, renderer_factory, ffmpeg, cache or ModelCache(models_dir())
-    )
+    known = dict(models or registry(models_dir()))
+    if cache is not None:
+        known["sharp"] = cache
+    state = _Run(options, rep, predictor_factory, renderer_factory, ffmpeg, known, sheet_factory)
     counts = {"written": 0, "skipped": 0, "failed": 0}
     started = time.monotonic()
     try:
@@ -420,6 +655,10 @@ def run(
 
 
 OUT_OF_GPU_MEMORY = "out of GPU memory; close other GPU apps or use a smaller image"
+STALE_INSTALL = (
+    "{module} is missing: this install predates 3dit's source; "
+    "run uv tool install --reinstall --editable <3dit folder>"
+)
 
 
 def _is_gpu_oom(err: Exception) -> bool:
@@ -435,6 +674,8 @@ def _fail(rep: Reporter, job: Job, name: str, err: Exception, verbose: bool) -> 
         shown = _write_error(err, job.output_path.parent)
     elif _is_gpu_oom(err):
         shown = JobError(OUT_OF_GPU_MEMORY)
+    elif isinstance(err, ModuleNotFoundError):
+        shown = JobError(STALE_INSTALL.format(module=err.name or "a module"))
     if isinstance(shown, JobError):
         message = str(shown)
     else:
@@ -462,54 +703,71 @@ def _plural(n: int) -> str:
     return f"{n} file" + ("" if n == 1 else "s")
 
 
-def models_command(argv: list[str], cache: ModelCache) -> int:
+def _size(m: dict) -> str:
+    return f"{m['bytes'] / 1e6:.0f} MB" if m["present"] else "not downloaded"
+
+
+def refresh_targets(models: dict[str, ModelCache]) -> list[ModelCache]:
+    """SHARP always (refresh is also how to fetch it); sheet models only once downloaded."""
+    return [c for kind, c in models.items() if kind == "sharp" or c.path.is_file()]
+
+
+def models_command(argv: list[str], models: dict[str, ModelCache]) -> int:
     ns = _models_parser().parse_args(argv)
     if ns.json and ns.action:
         raise UsageError("--json applies to `3dit models` only")
     if ns.yes and ns.action != "clear":
         raise UsageError("--yes applies to `3dit models clear`")
-    rep = Reporter(
-        sys.stderr, sys.stderr.isatty(), bool(os.environ.get("NO_COLOR")), len(cache.name)
-    )
+    sharp = models["sharp"]  # every model shares its folder
     if ns.action == "refresh":
-        print(f"downloading {cache.name}", file=sys.stderr)
-        try:
-            cache.refresh(lambda done, total: _download(rep, cache.name, done, total))
-        except ModelError as err:
+        targets = refresh_targets(models)
+        width = max(len(c.name) for c in targets)
+        rep = Reporter(sys.stderr, sys.stderr.isatty(), bool(os.environ.get("NO_COLOR")), width)
+        for cache in targets:
+            print(f"downloading {cache.name}", file=sys.stderr)
+            try:
+                cache.refresh(
+                    lambda done, total, c=cache: rep.transfer(c.name, "downloading", done, total)
+                )
+            except ModelError as err:
+                rep.close()
+                print(f"error: {err}", file=sys.stderr)
+                return 1
             rep.close()
-            print(f"error: {err}", file=sys.stderr)
-            return 1
-        rep.close()
-        print(f"✓ {cache.name} verified, replaced")
+            print(f"✓ {cache.name} verified, replaced")
         return 0
     if ns.action == "clear":
         try:
-            files = cache.removable()
+            files = sharp.removable()
             size = sum(p.lstat().st_size for p in files)
             what = f"{_plural(len(files))} ({size / 1e6:.0f} MB)"
             if not ns.yes:
                 print(f"would remove {what}; rerun with --yes", file=sys.stderr)
                 return 2
-            cache.clear()
+            sharp.clear()
         except ModelError as err:
             print(f"error: {err}", file=sys.stderr)
             return 1
         print(f"✓ removed {what}")
         return 0
-    m = cache.status()
+    listed = [{**c.status(), "for": C.MODEL_USES[kind]} for kind, c in models.items()]
     if ns.json:
-        print(json.dumps({"path": str(cache.dir), "models": [m]}))
+        print(json.dumps({"path": str(sharp.dir), "models": listed}))
         return 0
-    print(tilde(cache.dir))
-    print(f"{m['name']}  {f'{m["bytes"] / 1e6:.0f} MB' if m['present'] else 'not downloaded'}")
+    print(tilde(sharp.dir))
+    width = max(len(m["name"]) for m in listed)
+    for m in listed:
+        print(f"{m['name']:<{width}}  {_size(m):<14}  for {m['for']}")
     return 0
 
 
-def doctor_command(argv: list[str], cache: ModelCache, checks: list[CheckFn] | None) -> int:
+def doctor_command(
+    argv: list[str], models: dict[str, ModelCache], checks: list[CheckFn] | None
+) -> int:
     parser = _Parser(prog="3dit doctor", add_help=False, allow_abbrev=False)
     parser.add_argument("--json", action="store_true")
     ns = parser.parse_args(argv)
-    return doctor.run(ns.json, cache, checks)
+    return doctor.run(ns.json, models, checks)
 
 
 # --- entry point ---------------------------------------------------------------------------
@@ -523,22 +781,36 @@ def main(
     mps_available: Callable[[], bool] | bool = _default_mps,
     ffmpeg: str | None = None,
     cache: ModelCache | None = None,
+    models: dict[str, ModelCache] | None = None,
     checks: list[CheckFn] | None = None,
+    sheet_factory: SheetFactory = _default_sheet_factory,
 ) -> int:
+    """`cache` replaces the registry's SHARP entry; `models` replaces the whole registry."""
     args = sys.argv[1:] if argv is None else list(argv)
     _interrupt_on_hangup_and_term()
     try:
         if args[:1] in (["doctor"], ["models"]):
-            shared = cache or ModelCache(models_dir())
+            known = dict(models or registry(models_dir()))
+            if cache is not None:
+                known["sharp"] = cache
             if args[0] == "doctor":
-                return doctor_command(args[1:], shared, checks)
-            return models_command(args[1:], shared)
+                return doctor_command(args[1:], known, checks)
+            return models_command(args[1:], known)
         options, text = parse_args(args)
         if options is None:
             print(text)
             return 0
         _configure_diagnostics(options.verbose)
-        return run(options, predictor_factory, renderer_factory, mps_available, ffmpeg, cache)
+        return run(
+            options,
+            predictor_factory,
+            renderer_factory,
+            mps_available,
+            ffmpeg,
+            cache,
+            models,
+            sheet_factory,
+        )
     except UsageError as err:
         print(f"error: {err}", file=sys.stderr)
         if str(err) == "give at least one image":

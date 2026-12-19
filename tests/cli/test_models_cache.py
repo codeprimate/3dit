@@ -1,12 +1,23 @@
 """Model cache: a bad or partial download replacing a good model, or leaving a .part behind."""
 
 import hashlib
+import json
+import struct
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from threedit.models import ModelCache, ModelDirError, ModelError, default_verify
+from threedit import constants as C
+from threedit.models import (
+    ModelCache,
+    ModelDirError,
+    ModelError,
+    default_verify,
+    registry,
+    verify_onnx,
+    verify_shape_weights,
+)
 
 PAYLOAD = bytes(range(256)) * 4  # 1 KB
 
@@ -202,3 +213,44 @@ def test_default_verify_rejects_a_non_checkpoint(tmp_path):
     bogus.write_bytes(PAYLOAD)
     with pytest.raises(Exception):  # noqa: B017, PT011 - torch's error type varies by version
         default_verify(bogus)
+
+
+def _safetensors(path, keys):
+    """A minimal safetensors file: a header naming `keys`, each a 1-byte tensor."""
+    tensor = {"dtype": "U8", "shape": [1]}
+    header = {k: {**tensor, "data_offsets": [i, i + 1]} for i, k in enumerate(keys)}
+    blob = json.dumps(header).encode()
+    path.write_bytes(struct.pack("<Q", len(blob)) + blob + b"\0" * len(keys))
+    return path
+
+
+def test_shape_weights_verify_by_header(tmp_path):
+    """Guards a wrong or truncated shape-weights file passing verification."""
+    good = _safetensors(tmp_path / "good", ["model.a", "vae.b", "conditioner.c"])
+    verify_shape_weights(good)  # no error
+    with pytest.raises(ModelError, match="unexpected weights"):
+        verify_shape_weights(_safetensors(tmp_path / "other", ["model.a", "vae.b"]))
+    truncated = tmp_path / "truncated"
+    truncated.write_bytes(good.read_bytes()[:20])
+    with pytest.raises(ValueError):  # the header JSON is cut off
+        verify_shape_weights(truncated)
+    huge = tmp_path / "huge"
+    huge.write_bytes(struct.pack("<Q", 1 << 40))
+    with pytest.raises(ModelError, match="not a safetensors file"):
+        verify_shape_weights(huge)
+
+
+def test_onnx_verify_rejects_garbage(tmp_path):
+    """Guards a corrupt u2net file passing verification."""
+    junk = tmp_path / "u2net.onnx"
+    junk.write_bytes(b"not a model")
+    with pytest.raises(Exception, match="(?i)protobuf|invalid|load"):
+        verify_onnx(junk)
+
+
+def test_registry_names_are_distinct(tmp_path):
+    """Guards two models overwriting each other in the shared cache folder."""
+    reg = registry(tmp_path)
+    assert set(reg) == set(C.MODEL_USES)
+    assert len({c.name for c in reg.values()}) == len(reg)
+    assert {c.dir for c in reg.values()} == {tmp_path}

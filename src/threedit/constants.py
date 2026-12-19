@@ -56,6 +56,101 @@ SHARP_MODEL_URL = f"https://ml-site.cdn-apple.com/models/sharp/{MODEL_NAME}"
 MODEL_ID = f"sharp-aed6527/{MODEL_NAME}"
 # SHA-256 of the checkpoint Apple serves at SHARP_MODEL_URL (downloaded over HTTPS, 2026-12-18).
 MODEL_SHA256 = "94211a75198c47f61fca7d739ba08a215418d8d398d48fddf023baccc24f073d"
+
+# Character-sheet models. Each SHA-256 matches its publisher's own record (2026-12-18):
+# Hugging Face's LFS oid for the shape weights, rembg's MD5 for u2net.
+SHAPE_REPO_REVISION = "tencent/Hunyuan3D-2mv/resolve/3a761b539b29fe4ff64714813aa9560fd66f5de0"
+SHAPE_MODEL_NAME = "hunyuan3d-dit-v2-mv-fast.fp16.safetensors"
+SHAPE_MODEL_URL = (
+    f"https://huggingface.co/{SHAPE_REPO_REVISION}/hunyuan3d-dit-v2-mv-fast/model.fp16.safetensors"
+)
+SHAPE_MODEL_ID = f"hunyuan3d-2mv-fast-3a761b5/{SHAPE_MODEL_NAME}"
+SHAPE_MODEL_SHA256 = "dcd6e2716ff13f2de1e4480bcfe779f330f6494af6f1bedbd4f1e503f198e785"
+SHAPE_MODEL_PARTS = ("conditioner", "model", "vae")  # top-level key prefixes in the weights
+CLASSIFY_MODEL_NAME = "clip-vit-large-patch14.safetensors"
+CLASSIFY_MODEL_URL = (
+    "https://huggingface.co/openai/clip-vit-large-patch14/resolve/"
+    "32bd64288804d66eefd0ccbe215aa642df71cc41/model.safetensors"
+)
+CLASSIFY_MODEL_SHA256 = "a2bf730a0c7debf160f7a6b50b3aaf3703e7e88ac73de7a314903141db026dcb"
+CLASSIFY_SIZE = 224
+CLASSIFY_MEAN = (0.48145466, 0.4578275, 0.40821073)
+CLASSIFY_STD = (0.26862954, 0.26130258, 0.27577711)
+# Prompt order matters: the first three are full-body views, the rest are extras.
+CLASSIFY_PROMPTS = (
+    "a full-body drawing of a character seen from the front",
+    "a full-body drawing of a character seen from the side",
+    "a full-body drawing of a character seen from behind",
+    "a close-up drawing of a character's head or face",
+    "a drawing of a single object, weapon or accessory",
+)
+CLASSIFY_BODY_PROMPTS = 3
+SEGMENT_MODEL_NAME = "u2net.onnx"
+SEGMENT_MODEL_URL = "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2net.onnx"
+SEGMENT_MODEL_SHA256 = "8d10d2f3bb75ae3b6d527c77944fc5e7dcd94b29809d47a739a7a728a912b491"
+# Shape prediction (Hunyuan3D-2mv -fast with FlashVDM decoding)
+SHAPE_STEPS = 30
+SHAPE_OCTREE_RESOLUTION = 380
+SHAPE_CHUNKS = 20000
+SHAPE_SEED = 12345  # fixed, so a sheet always gives the same shape
+SHAPE_MIN_PART_SHARE = 0.01  # loose mesh pieces smaller than this share of the faces are dropped
+# Character-sheet recognition (sheet.py). Fractions are of the image unless noted.
+SHEET_GATE_MAX_SIDE = 512  # the gate works on a copy this size
+SHEET_BORDER_FRACTION = 0.02  # the frame checked for a plain background
+SHEET_BORDER_PLAIN_SHARE = 0.9  # of the frame within SHEET_FOREGROUND_DIFF of its median color
+SHEET_FOREGROUND_DIFF = 40  # how far from the background color a pixel must be
+SHEET_MIN_FIGURES = 3  # front, side, rear
+SHEET_JOIN_FRACTION = 0.01  # of the short side: gaps this small join pieces (a cape, a held prop)
+SHEET_SPECK_FRACTION = 0.005  # of the area: smaller components are noise
+SHEET_ALPHA_CUTOFF = 127
+SHEET_LINE_MAX_THICKNESS = 0.005  # of the short side: guide lines are thinner than this
+SHEET_LINE_MIN_LENGTH = 0.15  # of the width (or height): a row's thin pixels, in all, on a line
+SHEET_LINE_MIN_SPAN = 0.6  # and how far they stretch: a line spans the sheet, a held staff doesn't
+TOES_FOOT_BAND = (0.0, 0.03)  # from the bottom, as a share of the figure's height
+TOES_SHIN_BAND = (0.06, 0.12)
+TOES_MIN_SCORE = 0.02  # |score| below this: the feet don't say which way the side faces
+# The full-turn page for sheets
+SHEET_VIEW_YAW_DEG = 180.0  # 180 or more: the turn has no stop
+SHEET_VIEW_PITCH_DEG = 30.0
+SHEET_VIEW_ZOOM_RANGE = (0.3, 1.5)
+# A sheet's stages and their typical seconds on an M1 Max (2m45s in all), for the
+# plan line and the time-left estimate. Shaping's estimate switches to its own pace.
+SHEET_STAGES = (
+    ("views", "find views", 15.0),
+    ("model", "load shape model", 25.0),
+    ("shaping", "shape", 105.0),
+    ("surface", "build surface", 15.0),
+    ("color", "color", 8.0),
+)
+SHEET_OUTPUT_STAGES = {"html": ("page", "write page", 6.0), "video": ("video", "render video", 6.0)}
+# Sheet scenes (surface.py)
+SHEET_POINTS = 600_000  # flat Gaussians on the surface
+SHEET_HEIGHT = 1.8  # scene units: the figure's height
+SHEET_FOV_DEG = 35.0  # the scene camera's vertical field of view
+SHEET_RESOLUTION_H = 1440
+SHEET_FRAME_MARGIN = 1.05
+SHEET_ERODE_FRACTION = 0.005  # of the figure's height: keeps the panel's edge halo off the surface
+SHEET_MIRROR_TRUST = 0.5  # the unseen side, painted from the side view mirrored
+SHEET_FACING_MARGIN = 0.03  # silhouette IoU gap needed to overrule the toes test
+SHEET_SILHOUETTE_PX = 256  # height of the raster the facing test compares
+SHEET_DISC_RADIUS = 0.9  # x sample spacing
+SHEET_DISC_THICKNESS = 0.12
+SHEET_OPACITY = 0.98
+SHEET_KIND_COMMENT = "threedit-scene-kind"
+SHEET_PIPELINE_VERSION = 1
+# u2net (segment.py): its input size and ImageNet normalization, as rembg feeds it
+SEGMENT_SIZE = 320
+SEGMENT_MEAN = (0.485, 0.456, 0.406)
+SEGMENT_STD = (0.229, 0.224, 0.225)
+# What each cached model is for, in `3dit models` and `doctor`.
+# How each sheet model is named to people, in progress lines and `doctor`.
+SHEET_MODEL_TEXT = {
+    "shape": "shape model",
+    "segment": "background model",
+    "classify": "view classifier",
+}
+MODEL_USES = {"sharp": "photos", "shape": "sheets", "segment": "sheets", "classify": "sheets"}
+SAFETENSORS_HEADER_MAX_BYTES = 100 << 20  # the format's own limit
 CACHE_APP_DIR = "3dit"
 DOWNLOAD_TIMEOUT_S = 30
 DOWNLOAD_CHUNK_BYTES = 1 << 20

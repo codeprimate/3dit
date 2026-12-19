@@ -14,7 +14,10 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 from threedit import constants as C
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import numpy as np
+    import trimesh
     from sharp.utils.gaussians import Gaussians3D, SceneMetaData
 
 # SHARP's prediction: tensors on the CPU at rest.
@@ -22,6 +25,7 @@ type Scene = tuple[Gaussians3D, SceneMetaData]
 
 FocalSource = Literal["--focal", "EXIF", "default"]  # shown in the row note
 Format = Literal["html", "mp4", "webm", "ply"]
+SceneKind = Literal["photo", "sheet"]
 
 
 @dataclass(frozen=True)
@@ -36,6 +40,7 @@ class Options:
     format: Format = C.DEFAULT_FORMAT
     force: bool = False
     verbose: bool = False
+    as_kind: SceneKind | None = None  # --as: skip detection
 
 
 @dataclass(frozen=True)
@@ -46,6 +51,7 @@ class SourceImage:
     sha256: str  # hex digest of the file bytes
     pixels: np.ndarray  # (H, W, 3) uint8
     exif: dict[str, Any]
+    alpha: np.ndarray | None = None  # (H, W) uint8, when the file has transparency
 
     @property
     def width(self) -> int:
@@ -77,6 +83,7 @@ class RenderPlan:
     f_base: float  # focal in output pixels (the source's scale; there is no zoom)
     angle_rad: float  # swing θ: yaw goes ±θ
     d_focus: float  # subject depth; the camera swings around (0, 0, d_focus)
+    turn: bool = False  # a full turn around the pivot (character sheets), not a swing
 
 
 @dataclass(frozen=True)
@@ -112,6 +119,48 @@ class Renderer(Protocol):
     def release(self) -> None:
         """Drop GPU tensors and empty the MPS cache."""
         ...
+
+
+SideLabel = Literal["left", "right"]  # which way the side view faces in the image
+
+
+@dataclass(frozen=True)
+class Views:
+    """A character sheet's three full-body views, each an RGBA crop of its own figure."""
+
+    front: np.ndarray  # (H, W, 4) uint8
+    side: np.ndarray
+    rear: np.ndarray
+    side_label: SideLabel
+
+
+type StepCallback = Callable[[int, int], None]  # (steps done, steps in all)
+
+
+class ShapePredictor(Protocol):
+    def predict(self, views: Views, on_step: StepCallback | None = None) -> trimesh.Trimesh:
+        """The character's surface, in the shape model's frame: +Y up, the front toward +Z."""
+        ...
+
+    def release(self) -> None:
+        """Empty the GPU cache. The model stays loaded."""
+        ...
+
+
+class Segmenter(Protocol):
+    def alpha(self, pixels: np.ndarray) -> np.ndarray:
+        """(H, W) uint8 foreground mask for an opaque image."""
+        ...
+
+    def release(self) -> None: ...
+
+
+class Classifier(Protocol):
+    def is_body(self, crops: list[np.ndarray]) -> list[bool]:
+        """For each RGBA crop: is it a full-body view of the character?"""
+        ...
+
+    def release(self) -> None: ...
 
 
 class UsageError(Exception):

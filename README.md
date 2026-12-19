@@ -2,19 +2,23 @@
 
 3dit turns one photo into a 3D scene on your Mac. Open it in a browser and turn around the subject, or render a looping video in which the camera swings slowly side to side around it.
 
+Give it a character sheet instead, and you get the whole character: a figure you can turn all the way around.
+
 ```bash
 3dit portrait.png            # portrait.html: the scene in one page, opens in any browser
 3dit portrait.png -f mp4     # portrait.mp4: a 6-second seamless loop
+3dit hero-sheet.png          # hero-sheet.html: the character, all 360°
 ```
 
-Apple's [SHARP](https://github.com/apple/ml-sharp) model infers the scene from the single image, on the Apple GPU. No cloud, no account. A new image takes about 15 seconds; another output from the same image takes a few.
+Apple's [SHARP](https://github.com/apple/ml-sharp) model infers a photo's scene from the single image, on the Apple GPU. No cloud, no account. A new image takes about 15 seconds; another output from the same image takes a few.
 
 ## Requirements
 
 - An Apple Silicon Mac with macOS 14 or later
 - [uv](https://docs.astral.sh/uv/): `curl -LsSf https://astral.sh/uv/install.sh | sh`
 - For video, ffmpeg: `brew install ffmpeg` (3dit falls back to a bundled copy)
-- About 3 GB of disk for the model, downloaded on first use
+- About 3 GB of disk for the photo model, downloaded on first use; 6.8 GB more for character sheets, on the first sheet
+- For character sheets, 32 GB of memory or more (64 GB is comfortable)
 
 ## Install
 
@@ -46,6 +50,7 @@ Each image gets two files beside it: `photo.ply`, the 3D scene, and `photo.<form
 | `--angle DEG` | How far the video swings to each side, 0.5–15. Default 6. |
 | `--duration SEC` | Video loop length, 2–30. Default 6. |
 | `--focal MM` | The photo's 35 mm-equivalent focal length. Default: from EXIF, else 50. |
+| `--as sheet\|photo` | Treat every image as a character sheet, or as a photo. Default: 3dit decides. |
 | `--force` | Replace outputs that already exist. |
 | `--verbose` | Debug logs and full tracebacks. |
 
@@ -58,9 +63,27 @@ How runs behave:
 - **Nothing half-written.** Files appear only when complete. Ctrl-C leaves no partial files and no temporary copies of your images.
 - **Scriptable.** When the output is piped, 3dit prints each written path, so `3dit *.png | xargs open` works. Exit codes: 0 done, 1 an image failed, 2 usage error, 130 interrupted.
 
+## Character sheets
+
+A character sheet shows one character three times, side by side on a plain background: full-body front, side and rear views, in that order from left to right. Views may differ in size and height. Other panels, such as a face close-up or a prop, may sit anywhere; 3dit ignores them and says how many it ignored.
+
+```
+✓ hero.png  hero.html  16.5 MB  2m45s  sheet · side faces left · 1 extra ignored
+```
+
+3dit spots a sheet on its own: a quick look for three or more separate figures on a plain background, then a check that three of them are full-body views. Anything else is a photo. `--as photo` skips the check; `--as sheet` fails an image that has no three full-body views.
+
+From a sheet, [Hunyuan3D-2mv](https://github.com/Tencent-Hunyuan/Hunyuan3D-2) builds the character's shape from the three views, then 3dit paints it with the sheet's own colors. The page turns all the way around, and `-f mp4` or `-f webm` is a seamless 360° turntable. `--angle` and `--focal` do not apply.
+
+- **Time:** about 3 minutes per new sheet on an M1 Max, with a progress bar and the time left. The scene is reused after that, like a photo's: a page or video takes seconds.
+- **First sheet:** downloads 6.8 GB: the shape model (4.9 GB), a view classifier (1.7 GB) and a background remover (176 MB).
+- **Memory:** shaping peaks at 18–34 GB of the Mac's shared memory. 3dit keeps one large model loaded at a time.
+- **Colors:** the side not shown on the sheet is painted from the side view, mirrored.
+- **Transparent PNGs:** a sheet with its own transparency skips the background remover.
+
 ## The page
 
-The page starts at the photo's own view and lets you look around within the limits one photo allows: 20° to each side, 10° up or down.
+The page starts at the photo's own view and lets you look around within the limits one photo allows: 20° to each side, 10° up or down. A character sheet's page starts at the front and turns all the way around, 30° up or down.
 
 | Do | How |
 |---|---|
@@ -72,17 +95,17 @@ The page starts at the photo's own view and lets you look around within the limi
 
 Everything is inside the file: the scene, the viewer, and a copy of the original photo under 2 megapixels, without EXIF or GPS. Anyone you send it to can see both.
 
-## Model and disk
+## Models and disk
 
-The SHARP model (2.8 GB) downloads on first use to `~/.cache/3dit/models`, or `$XDG_CACHE_HOME/3dit/models`.
+The SHARP model (2.8 GB) downloads on first use, and the three sheet models (6.8 GB) on the first character sheet, all to `~/.cache/3dit/models`, or `$XDG_CACHE_HOME/3dit/models`. Each download is pinned by checksum.
 
 ```bash
-3dit models                 # where it is and its size
-3dit models refresh         # download again; the old file stays until the new one checks out
-3dit models clear --yes     # delete it
+3dit models                 # where they are, their sizes, what each is for
+3dit models refresh         # download again; an old file stays until its new one checks out
+3dit models clear --yes     # delete them
 ```
 
-Each `.ply` is 66 MB, whatever the image size. To clean up an image, delete its files; 3dit keeps nothing else.
+A photo's `.ply` is 66 MB, whatever the image size; a sheet's is about 34 MB. To clean up an image, delete its files; 3dit keeps nothing else.
 
 ## Troubleshooting
 
@@ -107,4 +130,13 @@ uv run 3dit ...  # run from source
 
 ## License
 
-3dit is MIT licensed; see [LICENSE](LICENSE). The SHARP model weights are under Apple's research-only license: fine for personal use, not for commercial use or redistribution.
+3dit is MIT licensed; see [LICENSE](LICENSE). The models it downloads carry their own licenses:
+
+| Model | License |
+|---|---|
+| Apple SHARP | Research-only: fine for personal use, not for commercial use or redistribution. |
+| Tencent Hunyuan3D-2mv | [Tencent Hunyuan 3D 2.0 Community License](src/threedit/vendor/hy3dgen_shapegen/LICENSE). It does not apply in the EU, the UK or South Korea; using the model there is not licensed. |
+| OpenAI CLIP ViT-L/14 | MIT |
+| u2net | Apache 2.0 |
+
+3dit includes Hunyuan3D-2's shape code, changed for Apple Silicon; [its README](src/threedit/vendor/hy3dgen_shapegen/README.md) lists the changes. Tencent Hunyuan 3D 2.0 is licensed under the Tencent Hunyuan 3D 2.0 Community License Agreement, Copyright © 2025 Tencent. All Rights Reserved. The trademark rights of "Tencent Hunyuan" are owned by Tencent or its affiliate. Tencent is not affiliated with, associated with, sponsoring, or endorsing 3dit.

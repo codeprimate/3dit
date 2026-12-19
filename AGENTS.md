@@ -11,7 +11,7 @@ Read [docs/development.md](docs/development.md) (commands, code map, rules) and 
 | `bin/setup` | install pinned deps (idempotent) |
 | `bin/doctor` | check prerequisites |
 | `uv run 3dit ...` | run the CLI from source |
-| `bin/test [unit\|cli\|gpu\|ops\|cov\|all]` | lint, tests, coverage |
+| `bin/test [unit\|cli\|gpu\|sheet\|ops\|cov\|all]` | lint, tests, coverage |
 | `bin/lint [--fix]` | ruff check and format |
 | `bin/audit` | security lint and dependency advisories |
 
@@ -21,4 +21,6 @@ Read [docs/development.md](docs/development.md) (commands, code map, rules) and 
 - No commits unless the owner asks. Commit messages carry no AI or tool trailers.
 - Change a command, variable, or workflow: update `docs/development.md` in the same change.
 - Never import `sharp.cli` or `sharp.utils.gsplat`. They pull CUDA-only `gsplat`.
+- Vendored code (`src/threedit/vendor/`) stays close to upstream; mark every edit at the top of the file and in its README. Never load a model by hub name: only from 3dit's cache.
+- Never add rembg (its numba loads a second OpenMP runtime next to torch's and aborts) or the CLIP tokenizer (the prompts are stored embeddings).
 - Errors must say how to fix them.

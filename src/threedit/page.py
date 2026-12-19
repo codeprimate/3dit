@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 from threedit import constants as C
-from threedit.contracts import Scene
+from threedit.contracts import Scene, SceneKind
 
 VIEWER_DIR = Path(__file__).parent / "viewer"
 
@@ -30,26 +30,29 @@ _IMPORTMAP = re.compile(r'<script type="importmap">.*?</script>', re.S)
 _VIEWER_TAG = '<script type="module" src="./viewer.js"></script>'
 
 
-def camera(the_scene: Scene) -> dict[str, float]:
-    """The source camera the viewer starts from, and the subject depth it turns around."""
-    from threedit.plan import depth_range
+def camera(the_scene: Scene, kind: SceneKind = "photo") -> dict[str, float]:
+    """The source camera the viewer starts from, and the subject depth it turns around.
+
+    A sheet turns around its figure's center axis; a photo around its near subject.
+    """
+    from threedit.plan import depth_range, sheet_center_depth
 
     meta = the_scene[1]
     w, h = meta.resolution_px
+    d_focus = sheet_center_depth(the_scene) if kind == "sheet" else depth_range(the_scene)[1]
     return {
         "fov_deg": math.degrees(2 * math.atan(h / (2 * meta.focal_length_px))),
         "aspect": w / h,
-        "d_focus": depth_range(the_scene)[1],
+        "d_focus": d_focus,
     }
 
 
-def limits() -> dict[str, float]:
-    return {
-        "yaw_deg": C.VIEW_YAW_DEG,
-        "pitch_deg": C.VIEW_PITCH_DEG,
-        "zoom_min": C.VIEW_ZOOM_RANGE[0],
-        "zoom_max": C.VIEW_ZOOM_RANGE[1],
-    }
+def limits(kind: SceneKind = "photo") -> dict[str, float]:
+    if kind == "sheet":
+        yaw, pitch, zoom = C.SHEET_VIEW_YAW_DEG, C.SHEET_VIEW_PITCH_DEG, C.SHEET_VIEW_ZOOM_RANGE
+    else:
+        yaw, pitch, zoom = C.VIEW_YAW_DEG, C.VIEW_PITCH_DEG, C.VIEW_ZOOM_RANGE
+    return {"yaw_deg": yaw, "pitch_deg": pitch, "zoom_min": zoom[0], "zoom_max": zoom[1]}
 
 
 def _data_url(js: str) -> str:
@@ -67,7 +70,13 @@ def _script_text(text: str) -> str:
     return text.replace("</", "<\\/")
 
 
-def build(name: str, view: dict[str, float], spz: bytes, original_jpeg: bytes) -> str:
+def build(
+    name: str,
+    view: dict[str, float],
+    spz: bytes,
+    original_jpeg: bytes,
+    kind: SceneKind = "photo",
+) -> str:
     """The page for one scene: `view` from `camera()`, the SPZ bytes, the source JPEG."""
     page = (VIEWER_DIR / "index.html").read_text()
     imports = {spec: _data_url(_module(rel)) for spec, rel in MODULES.items()}
@@ -78,7 +87,7 @@ def build(name: str, view: dict[str, float], spz: bytes, original_jpeg: bytes) -
             **view,
             "original": "data:image/jpeg;base64," + base64.b64encode(original_jpeg).decode(),
         },
-        "limits": limits(),
+        "limits": limits(kind),
     }
     data = (
         f'<script id="scene" type="application/json">{_script_text(json.dumps(doc))}</script>\n'

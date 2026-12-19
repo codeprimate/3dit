@@ -15,6 +15,7 @@ from dataclasses import asdict, dataclass
 from importlib import metadata
 from typing import TextIO
 
+from threedit import constants as C
 from threedit.encode import FfmpegNotFound, encoders, find_ffmpeg
 from threedit.models import ModelCache
 from threedit.paths import tilde
@@ -110,6 +111,16 @@ def _model(cache: ModelCache) -> Check:
     return Check("model", True, f"model {entry['name']} ({entry['bytes'] / 1e6:.0f} MB)")
 
 
+def _sheet_model(kind: str, cache: ModelCache) -> Check:
+    """A model only character sheets use: absent is normal, not a problem."""
+    entry = cache.status()
+    name, what = f"{kind}_model", C.SHEET_MODEL_TEXT.get(kind, f"{kind} model")
+    if not entry["present"]:
+        detail = f"{what} not downloaded; the first character sheet downloads it"
+        return Check(name, True, detail, info=True)
+    return Check(name, True, f"{what} {entry['name']} ({entry['bytes'] / 1e6:.0f} MB)")
+
+
 def _model_dir(cache: ModelCache) -> Check:
     probe = cache.dir
     while not probe.exists() and probe != probe.parent:
@@ -120,7 +131,8 @@ def _model_dir(cache: ModelCache) -> Check:
     return Check("model_dir", ok, f"model dir {tilde(cache.dir)} ({state})", fix)
 
 
-def default_checks(cache: ModelCache) -> list[CheckFn]:
+def default_checks(models: dict[str, ModelCache]) -> list[CheckFn]:
+    cache = models["sharp"]
     ffmpeg = _Ffmpeg()
     return [
         _macos,
@@ -131,19 +143,24 @@ def default_checks(cache: ModelCache) -> list[CheckFn]:
         lambda: ffmpeg.encoder("libx264", ""),
         lambda: ffmpeg.encoder("libvpx-vp9", "needed for -f webm; "),
         lambda: _model(cache),
+        *(
+            (lambda k=kind, c=entry: _sheet_model(k, c))
+            for kind, entry in models.items()
+            if kind != "sharp"
+        ),
         lambda: _model_dir(cache),
     ]
 
 
 def run(
     as_json: bool,
-    cache: ModelCache,
+    models: dict[str, ModelCache],
     checks: list[CheckFn] | None = None,
     out: TextIO | None = None,
 ) -> int:
     """Run every check, print the report, return 0 when all pass and 1 otherwise."""
     out = out or sys.stdout
-    results = [fn() for fn in (checks if checks is not None else default_checks(cache))]
+    results = [fn() for fn in (checks if checks is not None else default_checks(models))]
     failed = [c for c in results if not c.ok]
     if as_json:
         doc = {

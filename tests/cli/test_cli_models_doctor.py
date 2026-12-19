@@ -64,15 +64,46 @@ def test_clear_of_symlinked_cache_dir_is_an_error_not_a_crash(cli, tmp_path):
 
 def test_models_listing_and_json_shape(cli):
     """Guards drift in the documented `models` output and JSON field names."""
-    text = cli.run("models")
-    assert text.out.splitlines()[1] == f"{C.MODEL_NAME}  3 MB"
+    lines = cli.run("models").out.splitlines()
+    assert lines[0] == str(cli.cache.dir)
+    width = len(C.SHAPE_MODEL_NAME)
+    assert lines[1:] == [
+        f"{C.MODEL_NAME:<{width}}  {'3 MB':<14}  for photos",
+        f"{C.SHAPE_MODEL_NAME:<{width}}  {'not downloaded':<14}  for sheets",
+        f"{C.SEGMENT_MODEL_NAME:<{width}}  {'not downloaded':<14}  for sheets",
+        f"{C.CLASSIFY_MODEL_NAME:<{width}}  {'not downloaded':<14}  for sheets",
+    ]
     doc = json.loads(cli.run("models", "--json").out)
+    absent = {"present": False, "bytes": 0, "for": "sheets"}
     assert doc == {
         "path": str(cli.cache.dir),
-        "models": [{"name": C.MODEL_NAME, "present": True, "bytes": 3_000_000}],
+        "models": [
+            {"name": C.MODEL_NAME, "present": True, "bytes": 3_000_000, "for": "photos"},
+            {"name": C.SHAPE_MODEL_NAME, **absent},
+            {"name": C.SEGMENT_MODEL_NAME, **absent},
+            {"name": C.CLASSIFY_MODEL_NAME, **absent},
+        ],
     }
     cli.cache.path.unlink()
-    assert cli.run("models").out.splitlines()[1] == f"{C.MODEL_NAME}  not downloaded"
+    assert "not downloaded  for photos" in cli.run("models").out.splitlines()[1]
+
+
+def test_refresh_skips_sheet_models_never_downloaded(cli):
+    """Guards `models refresh` pulling gigabytes of sheet models nobody asked for."""
+    from threedit.cli import refresh_targets
+
+    assert refresh_targets(cli.models) == [cli.cache]
+    cli.cache.path.unlink()
+    cli.models["shape"].path.write_bytes(b"old shape")
+    assert refresh_targets(cli.models) == [cli.cache, cli.models["shape"]]
+
+
+def test_clear_removes_sheet_models_too(cli):
+    """Guards `models clear` leaving gigabytes of sheet models behind."""
+    cli.models["shape"].path.write_bytes(b"\0" * 1_000_000)
+    r = cli.run("models", "clear", "--yes")
+    assert (r.code, r.out) == (0, "✓ removed 2 files (4 MB)\n")
+    assert not any(cli.cache.dir.iterdir())
 
 
 def test_failed_refresh_keeps_old_model(cli):
@@ -139,8 +170,13 @@ def test_cli_d2a_real_doctor_reports_every_check(cli):
         "libx264",
         "libvpx-vp9",
         "model",
+        "shape_model",
+        "segment_model",
+        "classify_model",
         "model_dir",
     ]
+    sheets = [c for c in json.loads(r.out)["checks"] if c["name"].endswith("_model")]
+    assert all(c["ok"] for c in sheets)  # absent sheet models are not problems
 
 
 def test_cli_usage_errors_exit_2_with_the_fix(cli):

@@ -1,0 +1,100 @@
+"""Sheet scenes: facing, coloring and placement on a synthetic figure and its own panels."""
+
+import numpy as np
+import pytest
+import trimesh
+from PIL import Image, ImageDraw
+
+from threedit import constants as C
+from threedit import surface
+from threedit.contracts import Views
+
+
+def _figure():
+    """A standing box with a nose on +Z (front) and a foot sticking out toward +X."""
+    body = trimesh.creation.box([0.4, 1.6, 0.25])
+    nose = trimesh.creation.box([0.08, 0.08, 0.2]).apply_translation([0, 0.6, 0.2])
+    foot = trimesh.creation.box([0.3, 0.1, 0.2]).apply_translation([0.3, -0.75, 0])
+    return trimesh.util.concatenate([body, nose, foot])
+
+
+def _panel(mesh, azimuth, color, size=200):
+    """The mesh's silhouette at this azimuth, filled with one color, as an RGBA crop."""
+    xy = (mesh.vertices @ surface.rotation(azimuth).T)[:, :2]
+    k = size / (xy[:, 1].max() - xy[:, 1].min())
+    u = (xy[:, 0] - xy[:, 0].min()) * k + 5
+    v = (xy[:, 1].max() - xy[:, 1]) * k + 5
+    w = int(u.max()) + 6
+    img = Image.new("RGBA", (w, size + 11), (255, 255, 255, 0))
+    d = ImageDraw.Draw(img)
+    for f in mesh.faces:
+        d.polygon([(u[i], v[i]) for i in f], fill=(*color, 255))
+    return np.asarray(img)
+
+
+@pytest.fixture
+def views():
+    m = _figure()
+    return m, Views(
+        _panel(m, 0, (255, 0, 0)), _panel(m, 90, (0, 255, 0)), _panel(m, 180, (0, 0, 255)), "left"
+    )
+
+
+def test_panels_fit_their_own_mesh(views):
+    mesh, v = views
+    assert surface.silhouette_iou(mesh, v.front[..., 3], 0) > 0.9
+    assert surface.silhouette_iou(mesh, v.rear[..., 3], 180) > 0.9
+
+
+def test_side_facing_recovers_the_side_and_its_mirror(views):
+    """Guards the side panel painted onto the wrong side of the figure."""
+    mesh, v = views
+    assert surface.side_facing(mesh, v.side[..., 3], "right") == "left"
+    assert surface.side_facing(mesh, v.side[:, ::-1, 3], "left") == "right"
+
+
+def test_colors_land_on_the_side_they_came_from(views):
+    mesh, v = views
+    points, normals, _ = surface.sample(mesh, 6000)
+    colors = surface.color_points(points, normals, v, "left")
+    front = normals[:, 2] > 0.9
+    back = normals[:, 2] < -0.9
+    assert colors[front, 0].mean() > 0.8 and colors[front, 2].mean() < 0.2
+    assert colors[back, 2].mean() > 0.8 and colors[back, 0].mean() < 0.2
+    assert np.isfinite(colors).all() and colors.min() >= 0 and colors.max() <= 1
+
+
+def test_placed_scene_stands_up_facing_the_camera(views):
+    """Guards an upside-down or backward figure, and scales below SPZ's floor."""
+    mesh, v = views
+    placed = surface.build(mesh, v, "left") if C.SHEET_POINTS <= 10_000 else None
+    if placed is None:
+        points, normals, spacing = surface.sample(mesh, 6000)
+        placed = surface.place(
+            points, normals, surface.color_points(points, normals, v, "left"), spacing
+        )
+    m = placed.means
+    assert np.isclose(m[:, 1].max() - m[:, 1].min(), C.SHEET_HEIGHT, rtol=1e-3)
+    nose = m[np.argmin(m[:, 2])]  # nearest the camera
+    assert nose[1] < 0  # up is -y in OpenCV: the nose is above the middle
+    assert np.log(placed.scales).min() > -10
+    assert placed.width % 2 == 0 and placed.height == C.SHEET_RESOLUTION_H
+    # The whole turn fits: every point at every yaw stays inside the frame horizontally.
+    r = np.sqrt(m[:, 0] ** 2 + (m[:, 2] - placed.depth) ** 2).max()
+    assert placed.focal_px * r / (placed.depth - r) <= placed.width / 2 + 1
+
+
+def test_scene_round_trips_through_ply_and_spz(views, tmp_path):
+    from threedit import scene, spz
+
+    mesh, v = views
+    points, normals, spacing = surface.sample(mesh, 3000)
+    placed = surface.place(
+        points, normals, surface.color_points(points, normals, v, "left"), spacing
+    )
+    path = tmp_path / "s.ply"
+    scene.save_scene(surface.to_scene(placed), "k", path, kind="sheet")
+    assert scene.read_kind(path) == "sheet" and scene.read_key(path) == "k"
+    loaded = scene.load_scene(path)
+    assert loaded[0].mean_vectors.shape[1] == len(placed.means)
+    assert len(spz.encode(path)) > 0

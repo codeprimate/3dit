@@ -30,6 +30,36 @@ flowchart TD
     H --> I[("photo.mp4 / .webm")]
 ```
 
+## Character sheets
+
+A character sheet takes its own path to a scene. The photo path is untouched: a photo pays only for the gate, a few milliseconds with no model.
+
+```mermaid
+flowchart TD
+    A["sheet.png"] --> K{"sheet.ply with<br/>a matching key?"}
+    K -- yes --> S["Load the scene"]
+    K -- no --> G{"Gate: 3+ figures<br/>on a plain background?"}
+    G -- no --> P["Photo path (SHARP)"]
+    G -- yes --> M["Mask: the image's alpha, else<br/>u2net ∪ not-background"]
+    M --> C["Components, left to right"]
+    C --> L{"CLIP: 3+ full-body<br/>views?"}
+    L -- no --> P
+    L -- yes --> V["Front, side, rear: the three<br/>left-most bodies; the toes test<br/>guesses the side's facing"]
+    V --> H["Hunyuan3D-2mv -fast: 30 steps,<br/>FlashVDM decode, a mesh"]
+    H --> F["Facing: silhouette fit at ±90°"]
+    F --> O["Color 600k surface points<br/>from the views"]
+    O --> W["Flat Gaussians, saved as sheet.ply"]
+    W --> S
+    S -- html --> X[("full-turn page")]
+    S -- mp4, webm --> Y[("360° turntable")]
+```
+
+- **Views.** Front, side and rear are the three left-most components that CLIP's image encoder calls full-body views. Extras (a face, a prop) can sit anywhere, even between two views. Views may differ in size and height: each is cropped to its own figure.
+- **Facing.** The shape model needs to know which way the side view faces. A silhouette test guesses first: toes stick out ahead of the ankles. After shaping, the mesh's silhouette at +90° and −90° is compared with the side view, and the better fit decides. A wrong guess barely changes the shape.
+- **Color.** Hunyuan3D-2mv's texture stage needs CUDA, so 3dit paints the shape itself. Each surface point is projected into each view (orthographic, each view fitted to the mesh by height and center). Its color blends the views that see it, weighted by how squarely they face it. A depth test keeps hidden points from taking a view's color, and each view's mask is eroded so a pale edge halo stays off. The side the sheet does not show takes the side view, mirrored, at half weight.
+- **Scene.** 600,000 flat discs on the surface, in SHARP's PLY format with a `threedit-scene-kind sheet` comment. The figure is 1.8 units tall, facing the camera; the scene camera frames the whole turn.
+- **Key.** A sheet's key hashes the image bytes, the shape model, the pipeline version and the file format. A rerun reads only the header and loads no model.
+
 ## The scene
 
 A scene is a cloud of 3D Gaussians: about 1.18 million soft, colored, semi-transparent ellipsoids, each with a position in meters, a size, an orientation and an opacity. Renderers sort them by depth and blend them front to back. The result handles hair, foliage and soft edges well, which suits the AI art most inputs are.
@@ -89,6 +119,9 @@ flowchart LR
 | Component | Version | Role |
 | --- | --- | --- |
 | [Apple SHARP](https://github.com/apple/ml-sharp) | commit `aed6527` | One image to 3D Gaussians, with metric depth |
+| [Hunyuan3D-2mv](https://huggingface.co/tencent/Hunyuan3D-2mv) `-fast` | code `f8db630` (vendored), weights `3a761b5` | Three views to a mesh, for character sheets |
+| [CLIP](https://huggingface.co/openai/clip-vit-large-patch14) ViT-L/14 | `32bd642` | Image encoder only: full-body view or extra |
+| [u2net](https://github.com/xuebinqin/U-2-Net) | rembg's ONNX file | Background removal, through onnxruntime (no rembg) |
 | [metalsplat](https://github.com/tchauffi/metalsplat) | v0.3.0 | Gaussian rasterizer on Metal; SHARP's own renderer needs CUDA |
 | PyTorch | 2.16 | Tensors on the Apple GPU (MPS), under both of the above |
 | ffmpeg | Homebrew, or the bundled imageio-ffmpeg | H.264 and VP9 encoding |
@@ -127,3 +160,17 @@ Times are for MP4. SHARP's prediction takes 5–7 s; metalsplat renders a 2048-p
 - **Fixed scene size:** SHARP always outputs 1,179,648 Gaussians, so every `.ply` is 66 MB.
 - **Memory:** prediction uses about 11 GB of GPU memory; the process peaks at a 12.6 GB footprint in the memory Apple Silicon shares between CPU and GPU.
 - **Hidden sides:** one image cannot show what is behind the subject. Up to 8° the test images showed no holes; wider angles will.
+
+Character sheets, on an M1 Max that was busy with other work, so these are upper bounds:
+
+| Step | Time |
+| --- | --- |
+| Gate | 3–20 ms |
+| Background mask and CLIP (models already loaded) | under 1 s |
+| Loading the three sheet models | about 35 s |
+| Shaping: 30 diffusion steps, then the surface | about 3.5 s a step; about 2 min in all |
+| Facing and color | about 5 s |
+| A new sheet, end to end (html) | 2m45s |
+| A 360° turntable from the saved scene | about 3 s |
+
+Shaping peaks at 18–34 GB of shared memory. A sheet's `.ply` is about 34 MB and its page about 17 MB.

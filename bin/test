@@ -5,15 +5,16 @@ cd "$(dirname "$0")/.."
 
 usage() {
   cat <<'H'
-Usage: bin/test [unit|cli|gpu|ops|cov|all]
+Usage: bin/test [unit|cli|gpu|sheet|ops|cov|all]
 
   (none)  lint, then pytest (no gpu/ops markers)
   unit    pytest tests/unit
   cli     pytest tests/cli
   gpu     pytest -m gpu       (needs MPS and the model)
+  sheet   pytest -m sheet     (character-sheet models; first run downloads about 6.8 GB)
   ops     pytest -m ops       (slow environment checks)
   cov     line coverage of unit, cli and gpu tests (needs MPS and the model)
-  all     lint, then pytest with every marker
+  all     lint, then pytest with every marker but sheet
 
 Exit codes: 0 pass, 1 failure, 2 usage error.
 H
@@ -25,12 +26,13 @@ case "${1:-}" in
   unit) uv run --quiet pytest -q tests/unit ;;
   cli)  uv run --quiet pytest -q tests/cli ;;
   gpu)  uv run --quiet pytest -q -m gpu ;;
+  sheet) uv run --quiet pytest -q -m sheet ;;
   ops)  uv run --quiet pytest -q -m ops ;;
   cov)
     rc=0
-    uv run --quiet coverage run -m pytest -q -m "not ops" && uv run --quiet coverage report || rc=$?
+    uv run --quiet coverage run -m pytest -q -m "not ops and not sheet" && uv run --quiet coverage report || rc=$?
     rm -f .coverage
     exit "$rc" ;;
-  all)  bin/lint; uv run --quiet pytest -q -m ""; ;;
+  all)  bin/lint; uv run --quiet pytest -q -m "not sheet"; ;;
   *) usage >&2; exit 2 ;;
 esac

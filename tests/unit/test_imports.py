@@ -18,7 +18,17 @@ LIGHT_MODULES = [
     "threedit.models",
     "threedit.encode",
 ]
-HEAVY_MODULES = ["torch", "sharp", "metalsplat"]
+HEAVY_MODULES = [
+    "torch",
+    "sharp",
+    "metalsplat",
+    "transformers",
+    "diffusers",
+    "onnxruntime",
+    "skimage",
+    "trimesh",
+    "threedit.vendor",
+]
 
 
 def test_cli_path_imports_no_torch():

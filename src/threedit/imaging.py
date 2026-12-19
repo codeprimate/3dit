@@ -57,6 +57,13 @@ def _header_pixels(path: Path) -> int:
         Image.MAX_IMAGE_PIXELS = previous
 
 
+def _alpha(img: Image.Image) -> np.ndarray | None:
+    """The transparency channel as (H, W) uint8, or None for an opaque image."""
+    if "A" in img.mode or "transparency" in img.info:
+        return np.asarray(img.convert("RGBA"), dtype=np.uint8)[..., 3].copy()
+    return None
+
+
 def _to_rgb(img: Image.Image) -> np.ndarray:
     """8-bit RGB array: 16-bit scaled down, transparency composited onto black."""
     if img.mode in ("I;16", "I;16L", "I;16B", "I"):
@@ -81,7 +88,9 @@ def load_image(path: Path) -> SourceImage:
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(path) as img:
                 exif = extract_exif(img)
-                pixels = _to_rgb(ImageOps.exif_transpose(img))
+                upright = ImageOps.exif_transpose(img)
+                pixels = _to_rgb(upright)
+                alpha = _alpha(upright)
     except (Image.DecompressionBombError, Image.DecompressionBombWarning) as err:
         try:
             n = _header_pixels(path)
@@ -95,7 +104,7 @@ def load_image(path: Path) -> SourceImage:
     h, w = pixels.shape[:2]
     if max(w, h) < C.MIN_LONG_EDGE:
         raise JobError(f"image is {w}x{h}; the minimum is {C.MIN_LONG_EDGE} px")
-    return SourceImage(path=path, sha256=_sha256(path), pixels=pixels, exif=exif)
+    return SourceImage(path=path, sha256=_sha256(path), pixels=pixels, exif=exif, alpha=alpha)
 
 
 def preview_jpeg(pixels: np.ndarray, max_pixels: int = C.PREVIEW_MAX_PIXELS) -> bytes:

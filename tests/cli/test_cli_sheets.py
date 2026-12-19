@@ -1,0 +1,216 @@
+"""Character sheets through the CLI, with fake models: routing, reuse, notes, refusals."""
+
+import json
+import re
+
+import numpy as np
+import pytest
+from fakes import Cli, FakeClassifier, FakeShapePredictor
+
+from threedit import constants as C
+from threedit import scene
+
+
+@pytest.fixture
+def cli(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(C, "SHEET_POINTS", 4000)  # coloring speed, not quality, is tested here
+    c = Cli(tmp_path, capsys)
+    for kind in ("shape", "segment", "classify"):
+        c.models[kind].path.write_bytes(b"\0")  # present: nothing downloads
+    return c
+
+
+def _page_doc(html: str) -> dict:
+    m = re.search(r'<script id="scene" type="application/json">(.*?)</script>', html, re.S)
+    return json.loads(m.group(1))
+
+
+def test_sheet_writes_a_full_turn_page_and_a_sheet_ply(cli):
+    """Guards a sheet taking the photo path, or its page keeping the photo's swing limits."""
+    src = cli.image("hero.png", "sheet_basic.png")
+    r = cli.run(src)
+    assert r.code == 0, r.err
+    assert cli.files() == {"hero.png", "hero.ply", "hero.html"}
+    assert "sheet · side faces left" in r.err
+    assert cli.predictor.calls == []  # SHARP never ran
+    assert scene.read_kind(cli.work / "hero.ply") == "sheet"
+    doc = _page_doc((cli.work / "hero.html").read_text())
+    assert doc["limits"]["yaw_deg"] >= 180
+    views = cli.sheet_tools["shape"].calls[0]
+    assert views.front.shape[0] > views.front.shape[1]  # a figure crop, not the whole sheet
+
+
+def test_rerun_reuses_the_sheet_without_loading_any_model(cli):
+    """Guards a rerun loading CLIP and the shape model again for an unchanged sheet."""
+    src = cli.image("hero.png", "sheet_basic.png")
+    cli.run(src)
+    cli.sheet_factory_calls.clear()
+    r = cli.run(src, "--force")
+    assert "sheet reused" in r.err
+    assert cli.sheet_factory_calls == []
+
+
+def test_photos_never_touch_the_sheet_models(cli):
+    """Guards every photo paying for sheet detection's models."""
+    r = cli.run(cli.image("a.png"))
+    assert r.code == 0
+    assert cli.sheet_factory_calls == []
+    assert scene.read_kind(cli.work / "a.ply") == "photo"
+
+
+def test_extras_are_counted_and_skipped(cli):
+    """Guards a face close-up or prop being taken for the side or rear view."""
+    r = cli.run(cli.image("hero.png", "sheet_extras.png"))
+    assert r.code == 0, r.err
+    assert "2 extras ignored" in r.err
+    views = cli.sheet_tools["shape"].calls[0]
+    assert views.side.shape[0] > 2 * views.side.shape[1]  # the side figure, not the face
+
+
+def test_right_facing_side_view_is_labeled_right(cli):
+    """Guards a mirrored side view painted onto the wrong side of the figure."""
+    cli.run(cli.image("hero.png", "sheet_right.png"))
+    assert cli.sheet_tools["shape"].calls[0].side_label == "right"
+
+
+def test_transparent_sheet_skips_the_segmenter(cli):
+    """Guards running u2net on a sheet that already has its own mask."""
+    r = cli.run(cli.image("hero.png", "sheet_alpha.png"))
+    assert r.code == 0, r.err
+    assert "segment" not in cli.sheet_factory_calls
+
+
+def test_as_photo_skips_detection(cli):
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"), "--as", "photo")
+    assert r.code == 0
+    assert cli.sheet_factory_calls == [] and len(cli.predictor.calls) == 1
+
+
+def test_as_sheet_on_a_photo_fails_with_the_reason(cli):
+    """Guards --as sheet silently making a photo scene, or a traceback."""
+    cli.sheet_tools["classify"] = FakeClassifier(bodies=[True])
+    r = cli.run(cli.image("a.png"), "--as", "sheet")
+    assert r.code == 1
+    assert "found 1 full-body views; a sheet needs front, side and rear, left to right" in r.err
+    assert cli.files() == {"a.png"}
+
+
+def test_bad_as_value_is_a_usage_error(cli):
+    r = cli.run(cli.image("a.png"), "--as", "comic")
+    assert (r.code, r.err.splitlines()[0]) == (2, "error: --as must be sheet or photo")
+
+
+def test_sheet_that_classifies_as_too_few_bodies_is_a_photo(cli):
+    """Guards three objects on white (a product shot) failing instead of being a photo."""
+    cli.sheet_tools["classify"] = FakeClassifier(bodies=[False, False, False])
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"))
+    assert r.code == 0
+    assert len(cli.predictor.calls) == 1
+    assert scene.read_kind(cli.work / "hero.ply") == "photo"
+
+
+def test_foreign_ply_is_refused_for_a_sheet(cli):
+    src = cli.image("hero.png", "sheet_basic.png")
+    (cli.work / "hero.ply").write_text("ply\nformat ascii 1.0\nend_header\n")
+    r = cli.run(src)
+    assert r.code == 1 and "was not made by 3dit" in r.err
+    assert (cli.work / "hero.ply").read_text().startswith("ply")
+
+
+def test_sheet_video_is_a_full_turn(cli, monkeypatch):
+    """Guards a sheet video swinging ±6° instead of turning all the way around."""
+    from threedit import plan
+
+    seen = []
+    real = plan.pose
+    monkeypatch.setattr(plan, "pose", lambda p, k: seen.append((p, k)) or real(p, k))
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"), "-f", "mp4", "--angle", "8")
+    assert r.code == 0, r.err
+    assert "--angle ignored for sheets" in r.err
+    assert cli.renderer.prepared == 1
+
+
+def test_ctrl_c_while_shaping_leaves_nothing(cli):
+    """Guards a half-made sheet scene surviving an interrupt."""
+    cli.sheet_tools["shape"] = FakeShapePredictor(interrupt_at=5)
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"))
+    assert r.code == 130
+    assert cli.files() == {"hero.png"}
+
+
+def test_mixed_batch_never_holds_both_large_models(cli):
+    """Guards SHARP and the shape model on the GPU at once."""
+    a, b = cli.image("a.png"), cli.image("hero.png", "sheet_basic.png")
+    c = cli.image("c.jpg", "cmyk.jpg")
+    r = cli.run(a, b, c)
+    assert r.code == 0, r.err
+    assert cli.factory_calls == 2  # SHARP was dropped for the sheet, then loaded again
+    assert cli.sheet_tools["shape"].released >= 1
+
+
+def test_ply_input_of_a_sheet_keeps_the_turn(cli):
+    src = cli.image("hero.png", "sheet_basic.png")
+    cli.run(src, "-f", "ply")
+    r = cli.run(cli.work / "hero.ply", "--force")
+    assert r.code == 0, r.err
+    doc = _page_doc((cli.work / "hero.html").read_text())
+    assert doc["limits"]["yaw_deg"] >= 180
+    z = scene.load_scene(cli.work / "hero.ply")[0].mean_vectors[0, :, 2].numpy()
+    assert np.isclose(doc["scene"]["d_focus"], (z.min() + z.max()) / 2, rtol=1e-4)
+
+
+def test_a_batch_of_sheets_loads_each_model_once(cli):
+    """Guards reloading CLIP or the shape model for every sheet in a batch."""
+    a, b = cli.image("a.png", "sheet_basic.png"), cli.image("b.png", "sheet_offsets.png")
+    r = cli.run(a, b, "-f", "mp4", "--duration", "2")
+    assert r.code == 0, r.err
+    assert sorted(cli.sheet_factory_calls) == ["classify", "segment", "shape"]
+
+
+def test_terminal_shows_the_sheet_pipeline_then_one_result_row(cli, monkeypatch):
+    """Guards a multi-minute run that hides its plan, or leaves the plan's lines behind."""
+    import sys
+
+    from screen import screen
+
+    cli.capsys.readouterr()
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    monkeypatch.setenv("NO_COLOR", "1")
+    r = cli.run(cli.image("hero.png", "sheet_extras.png"))
+    assert r.code == 0, r.err
+    final = screen(r.err, columns=160)
+    assert len(final) == 1 and final[0].startswith("✓ hero.png  hero.html")
+    # Mid-run, the block shows the plan, what is done, what runs, and the time left.
+    mid = r.err[: r.err.index("8/30")]
+    block = screen(mid + "\x1b[0m", columns=80)
+    assert block[0] == "  hero.png · character sheet"
+    labels = [re.sub(r"^\s+\S ", "", ln)[:18].strip() for ln in block[1:-1]]
+    assert labels == [
+        "find views",
+        "load shape model",
+        "shape",
+        "build surface",
+        "color",
+        "write page",
+    ]
+    assert "front · side · rear, 2 extras ignored" in block[1]
+    assert block[1].startswith("    ✓") and block[4].startswith("    ·")
+    assert re.search(r"━+─+ 7/30", block[3])
+    assert re.fullmatch(r"    \d+s elapsed · about \d+(m\d\d)?s left", block[-1])
+
+
+def test_photos_show_no_pipeline_block(cli, monkeypatch):
+    import sys
+
+    cli.capsys.readouterr()
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    r = cli.run(cli.image("a.png"))
+    assert r.code == 0 and "· character sheet" not in r.err
+
+
+def test_sheet_like_photo_says_why_in_its_row(cli):
+    """Guards a silent fall back to the photo path after the sheet models ran."""
+    cli.sheet_tools["classify"] = FakeClassifier(bodies=[True, False, False])
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"))
+    assert r.code == 0
+    assert "not a character sheet (1 full-body view)" in r.err

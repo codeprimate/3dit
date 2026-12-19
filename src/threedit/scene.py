@@ -10,7 +10,7 @@ import hashlib
 from pathlib import Path
 
 from threedit import constants as C
-from threedit.contracts import Scene
+from threedit.contracts import Scene, SceneKind
 from threedit.paths import atomic
 
 
@@ -24,6 +24,7 @@ class _Foreign:
 FOREIGN = _Foreign()
 
 _KEY_PREFIX = f"comment {C.SCENE_KEY_COMMENT} ".encode()
+_KIND_PREFIX = f"comment {C.SHEET_KIND_COMMENT} ".encode()
 _END_HEADER = b"end_header"
 
 
@@ -33,8 +34,13 @@ def scene_key(file_sha256: str, f_35mm: float) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def read_key(path: Path) -> str | None | _Foreign:
-    """Read the key from the PLY header only. None: no file. FOREIGN: no key comment."""
+def sheet_key(file_sha256: str) -> str:
+    """Identify a character-sheet scene: image bytes, shape model, pipeline, file format."""
+    text = f"sheet|{file_sha256}|{C.SHAPE_MODEL_ID}|{C.SHEET_PIPELINE_VERSION}|{C.SCENE_FORMAT}"
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _header_comment(path: Path, prefix: bytes) -> str | None | _Foreign:
     try:
         with path.open("rb") as f:
             head = f.read(C.PLY_HEADER_MAX_BYTES)
@@ -44,9 +50,19 @@ def read_key(path: Path) -> str | None | _Foreign:
     if end != -1:
         head = head[:end]
     for line in head.splitlines():
-        if line.startswith(_KEY_PREFIX):
-            return line[len(_KEY_PREFIX) :].decode("ascii", errors="replace").strip()
+        if line.startswith(prefix):
+            return line[len(prefix) :].decode("ascii", errors="replace").strip()
     return FOREIGN
+
+
+def read_key(path: Path) -> str | None | _Foreign:
+    """Read the key from the PLY header only. None: no file. FOREIGN: no key comment."""
+    return _header_comment(path, _KEY_PREFIX)
+
+
+def read_kind(path: Path) -> SceneKind:
+    """`sheet` when the header says so; anything else is a photo scene."""
+    return "sheet" if _header_comment(path, _KIND_PREFIX) == "sheet" else "photo"
 
 
 def load_scene(path: Path) -> Scene:
@@ -56,8 +72,11 @@ def load_scene(path: Path) -> Scene:
     return load_ply(path)
 
 
-def save_scene(scene: Scene, key: str, path: Path) -> None:
-    """Write the PLY with the key comment via `.part`, then rename. The part never survives."""
+def save_scene(scene: Scene, key: str, path: Path, kind: SceneKind = "photo") -> None:
+    """Write the PLY with the key comment via `.part`, then rename. The part never survives.
+
+    A sheet scene also gets a kind comment; a photo scene's header is as it always was.
+    """
     from sharp.utils.gaussians import save_ply
 
     gaussians, meta = scene
@@ -65,5 +84,6 @@ def save_scene(scene: Scene, key: str, path: Path) -> None:
     with atomic(path) as part:
         plydata = save_ply(gaussians, meta.focal_length_px, (height, width), part)
         # plyfile's `comments` getter returns a copy, so append() would be lost.
-        plydata.comments = [*plydata.comments, f"{C.SCENE_KEY_COMMENT} {key}"]
+        extra = [f"{C.SHEET_KIND_COMMENT} sheet"] if kind == "sheet" else []
+        plydata.comments = [*plydata.comments, f"{C.SCENE_KEY_COMMENT} {key}", *extra]
         plydata.write(part)

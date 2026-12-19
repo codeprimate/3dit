@@ -84,6 +84,29 @@ def make_plan(scene: Scene, angle: float, duration: float) -> tuple[RenderPlan, 
     return plan, capped
 
 
+def sheet_center_depth(scene: Scene) -> float:
+    """A sheet scene's turning axis: the depth of its bounding box's center."""
+    z = scene[0].mean_vectors[0, :, 2]
+    return float((z.min() + z.max()) / 2)
+
+
+def turntable_plan(scene: Scene, duration: float) -> RenderPlan:
+    """One full turn around a sheet's figure, framed by the scene's own camera."""
+    meta = scene[1]
+    src_w, src_h = meta.resolution_px
+    W, H = output_size(src_w, src_h)
+    return RenderPlan(
+        width=W,
+        height=H,
+        fps=C.FPS,
+        n_frames=round(duration * C.FPS),
+        f_base=meta.focal_length_px * W / src_w,
+        angle_rad=2 * math.pi,
+        d_focus=sheet_center_depth(scene),
+        turn=True,
+    )
+
+
 def depth_range(scene: Scene) -> tuple[float, float, float]:
     """(d_min, d_focus, d_far) depth quantiles of the scene: the crop's bounds and the pivot."""
     import torch
@@ -105,7 +128,10 @@ def pose(plan: RenderPlan, k: int) -> Pose:
     import torch
     from sharp.utils.camera import create_camera_matrix
 
-    yaw = plan.angle_rad * math.cos(2 * math.pi * k / plan.n_frames)
+    if plan.turn:
+        yaw = 2 * math.pi * k / plan.n_frames  # frame n would repeat frame 0: a seamless loop
+    else:
+        yaw = plan.angle_rad * math.cos(2 * math.pi * k / plan.n_frames)
     d = plan.d_focus  # the pivot is (0, 0, d): the eye stays d from it
     eye = torch.tensor([d * math.sin(yaw), 0.0, d - d * math.cos(yaw)], dtype=torch.float32)
     look_at = torch.tensor([0.0, 0.0, d], dtype=torch.float32)

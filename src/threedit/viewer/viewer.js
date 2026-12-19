@@ -67,8 +67,10 @@ function frame(limits) {
   camera.position.set(0, 0, 0);
   controls.target.set(0, 0, -d);
   // Azimuth is measured around y from the target-to-camera direction (+z here): 0 is the source view.
-  controls.minAzimuthAngle = -deg(limits.yaw_deg);
-  controls.maxAzimuthAngle = deg(limits.yaw_deg);
+  // 180° or more is a full turn (a character sheet): no stop, so it wraps.
+  const full = limits.yaw_deg >= 180;
+  controls.minAzimuthAngle = full ? -Infinity : -deg(limits.yaw_deg);
+  controls.maxAzimuthAngle = full ? Infinity : deg(limits.yaw_deg);
   controls.minPolarAngle = Math.PI / 2 - deg(limits.pitch_deg);
   controls.maxPolarAngle = Math.PI / 2 + deg(limits.pitch_deg);
   controls.minDistance = d * limits.zoom_min;

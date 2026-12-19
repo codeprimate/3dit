@@ -128,3 +128,13 @@ def test_sibling_image_found_by_stem(tmp_path):
     (tmp_path / "a.JPG").write_bytes(b"x")
     found = imaging.sibling_image(ply)
     assert found is not None and found.name.lower() == "a.jpg"  # macOS volumes ignore case
+
+
+def test_alpha_kept_beside_pixels():
+    """Guards the sheet path losing a transparent sheet's own mask, or photos changing."""
+    rgba = load_image(FIXTURES / "rgba.png")
+    assert rgba.alpha is not None and rgba.alpha.shape == rgba.pixels.shape[:2]
+    assert rgba.alpha[0, 0] == 0 and rgba.alpha[32, 32] == 255
+    assert (rgba.pixels[0, 0] == 0).all()  # still composited onto black for SHARP
+    assert load_image(FIXTURES / "art_square.png").alpha is None
+    assert load_image(FIXTURES / "iphone_rot6.jpg").alpha is None

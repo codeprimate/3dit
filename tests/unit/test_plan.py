@@ -146,3 +146,24 @@ def test_crop_is_even(width):
     """Guards odd dimensions, which H.264 4:2:0 rejects."""
     w, h, _ = required_crop(1000, width, 801, math.asin(0.05), 1.0, 1.0, 5.0)
     assert w % 2 == 0 and h % 2 == 0
+
+
+def test_turntable_turns_once_without_repeating_and_keeps_the_pivot_centered():
+    """Guards a sheet video that stutters at the loop point or drifts off the figure."""
+    from threedit.plan import turntable_plan
+
+    means = torch.tensor([[0.0, -0.9, 3.0], [0.0, 0.9, 3.6], [0.3, 0.0, 3.3]])[None]
+    plan = turntable_plan((SimpleNamespace(mean_vectors=means), _meta(504, 1440, 2283.0)), 6.0)
+    assert plan.turn and np.isclose(plan.d_focus, 3.3)
+    assert plan.width % 2 == 0 and plan.height % 2 == 0
+    pivot = np.array([0.0, 0.0, plan.d_focus])
+    yaws = []
+    for k in range(plan.n_frames):
+        p = pose(plan, k)
+        cam = p.R_wc @ pivot + p.t_wc
+        assert np.isclose(cam[0], 0, atol=1e-5) and np.isclose(cam[1], 0, atol=1e-5)
+        assert np.isclose(cam[2], plan.d_focus, rtol=1e-5)
+        yaws.append(math.atan2(-p.R_wc[2, 0], p.R_wc[2, 2]))
+    steps = np.diff(np.unwrap(yaws))
+    assert np.allclose(np.abs(steps), 2 * math.pi / plan.n_frames, atol=1e-4)
+    assert not np.isclose(abs(np.unwrap(yaws)[-1] - yaws[0]), 2 * math.pi)

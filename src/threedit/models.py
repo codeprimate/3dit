@@ -8,6 +8,8 @@ only inside `default_verify`.
 from __future__ import annotations
 
 import hashlib
+import json
+import struct
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -38,6 +40,58 @@ def default_verify(path: Path) -> None:
 
     state = torch.load(path, weights_only=True, map_location="cpu")
     create_predictor(PredictorParams()).load_state_dict(state, strict=True)
+
+
+def _safetensors_keys(path: Path) -> set[str]:
+    """The tensor names in a safetensors header, read without loading any tensor."""
+    with path.open("rb") as f:
+        (length,) = struct.unpack("<Q", f.read(8))
+        if length > C.SAFETENSORS_HEADER_MAX_BYTES:
+            raise ModelError("not a safetensors file")
+        header = json.loads(f.read(length))
+    return {key for key in header if key != "__metadata__"}
+
+
+def verify_shape_weights(path: Path) -> None:
+    """Read the safetensors header only: valid JSON naming the shape model's three parts."""
+    parts = {key.split(".", 1)[0] for key in _safetensors_keys(path)}
+    if parts != set(C.SHAPE_MODEL_PARTS):
+        raise ModelError(f"unexpected weights: {sorted(parts)}")
+
+
+def verify_clip_weights(path: Path) -> None:
+    """Read the safetensors header only: CLIP's image tower and its projection are there."""
+    keys = _safetensors_keys(path)
+    vision = any(k.startswith("vision_model.") for k in keys)
+    if "visual_projection.weight" not in keys or not vision:
+        raise ModelError("unexpected weights: no CLIP image encoder")
+
+
+def verify_onnx(path: Path) -> None:
+    """Open the model in onnxruntime."""
+    import onnxruntime
+
+    onnxruntime.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+
+
+def registry(dir: Path) -> dict[str, ModelCache]:  # noqa: A002 - the cache's own name
+    """Every model 3dit can download, by kind (C.MODEL_USES). All share one folder."""
+    return {
+        "sharp": ModelCache(dir),
+        "shape": ModelCache(
+            dir, C.SHAPE_MODEL_URL, C.SHAPE_MODEL_NAME, verify_shape_weights, C.SHAPE_MODEL_SHA256
+        ),
+        "segment": ModelCache(
+            dir, C.SEGMENT_MODEL_URL, C.SEGMENT_MODEL_NAME, verify_onnx, C.SEGMENT_MODEL_SHA256
+        ),
+        "classify": ModelCache(
+            dir,
+            C.CLASSIFY_MODEL_URL,
+            C.CLASSIFY_MODEL_NAME,
+            verify_clip_weights,
+            C.CLASSIFY_MODEL_SHA256,
+        ),
+    }
 
 
 def _reason(err: BaseException) -> str:

@@ -14,8 +14,8 @@ import numpy as np
 import torch
 from sharp.utils.gaussians import Gaussians3D, SceneMetaData
 
-from threedit.contracts import FocalEstimate, RenderPlan, Scene, SourceImage
-from threedit.models import ModelCache
+from threedit.contracts import FocalEstimate, RenderPlan, Scene, SourceImage, Views
+from threedit.models import ModelCache, registry
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -80,6 +80,71 @@ class FakeRenderer:
         self.released += 1
 
 
+class FakeSegmenter:
+    """Foreground is anything not near-white."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def alpha(self, pixels: np.ndarray) -> np.ndarray:
+        self.calls += 1
+        return ((pixels.min(axis=2) < 240) * 255).astype(np.uint8)
+
+    def release(self) -> None:
+        pass
+
+
+class FakeClassifier:
+    """A body is a crop taller than twice its width, unless `bodies` says otherwise."""
+
+    def __init__(self, bodies: list[bool] | None = None):
+        self.bodies = bodies
+        self.calls = 0
+
+    def is_body(self, crops: list[np.ndarray]) -> list[bool]:
+        self.calls += 1
+        if self.bodies is not None:
+            return list(self.bodies)
+        return [c.shape[0] > 2 * c.shape[1] for c in crops]
+
+    def release(self) -> None:
+        pass
+
+
+def figure_mesh():
+    """A standing capsule, +Y up, with a nose toward +Z: what the shape model would give."""
+    import trimesh
+
+    body = trimesh.creation.capsule(height=1.4, radius=0.2, count=[16, 16])
+    body.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
+    nose = trimesh.creation.box([0.08, 0.08, 0.2]).apply_translation([0, 0.6, 0.25])
+    return trimesh.util.concatenate([body, nose])
+
+
+class FakeShapePredictor:
+    """Steps through C.SHAPE_STEPS callbacks, then returns `figure_mesh()`.
+    `interrupt_at` raises KeyboardInterrupt at that step."""
+
+    def __init__(self, interrupt_at: int | None = None):
+        self.interrupt_at = interrupt_at
+        self.calls: list[Views] = []
+        self.released = 0
+
+    def predict(self, views: Views, on_step=None):
+        from threedit import constants as C
+
+        self.calls.append(views)
+        for i in range(1, C.SHAPE_STEPS + 1):
+            if i == self.interrupt_at:
+                raise KeyboardInterrupt
+            if on_step is not None:
+                on_step(i, C.SHAPE_STEPS)
+        return figure_mesh()
+
+    def release(self) -> None:
+        self.released += 1
+
+
 @dataclass
 class Result:
     code: int
@@ -94,12 +159,24 @@ class Cli:
         self.work = tmp_path / "work"
         self.work.mkdir()
         self.cache = ModelCache(tmp_path / "models", verify=lambda p: None, url="ftp://none")
+        # The sheet models share the folder; none is present, and none can download.
+        self.models = {"sharp": self.cache} | {
+            kind: ModelCache(self.cache.dir, "ftp://none", c.name, lambda p: None, sha256=None)
+            for kind, c in registry(self.cache.dir).items()
+            if kind != "sharp"
+        }
         if model_present:
             self.cache.dir.mkdir()
             self.cache.path.write_bytes(b"\0" * 3_000_000)
         self.predictor = FakePredictor()
         self.renderer = FakeRenderer()
         self.factory_calls = 0
+        self.sheet_tools = {
+            "segment": FakeSegmenter(),
+            "classify": FakeClassifier(),
+            "shape": FakeShapePredictor(),
+        }
+        self.sheet_factory_calls: list[str] = []
         self.capsys = capsys
 
     def image(self, name: str, fixture: str = "art_square.png") -> Path:
@@ -111,6 +188,10 @@ class Cli:
         self.factory_calls += 1
         return self.predictor
 
+    def _sheet_factory(self, kind: str, cache: ModelCache):
+        self.sheet_factory_calls.append(kind)
+        return self.sheet_tools[kind]
+
     def run(self, *args: object, **hooks) -> Result:
         from threedit import cli
 
@@ -120,6 +201,8 @@ class Cli:
             "renderer_factory": lambda: self.renderer,
             "mps_available": True,
             "cache": self.cache,
+            "models": self.models,
+            "sheet_factory": self._sheet_factory,
         }
         code = cli.main([str(a) for a in args], **{**kwargs, **hooks})
         captured = self.capsys.readouterr()

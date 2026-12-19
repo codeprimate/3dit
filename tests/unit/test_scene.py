@@ -99,3 +99,24 @@ def test_read_key_missing_foreign_and_key_after_header(tmp_path):
     garbage = tmp_path / "g.ply"
     garbage.write_bytes(bytes(range(256)) * 400)
     assert read_key(garbage) is FOREIGN
+
+
+def test_sheet_kind_round_trips_and_photo_headers_stay_unchanged(tmp_path):
+    """Guards photo .ply bytes changing (their keys would break), or a sheet read as a photo."""
+    from threedit.scene import read_kind
+
+    photo, sheet = tmp_path / "p.ply", tmp_path / "s.ply"
+    save_scene(_random_scene(), "k", photo)
+    save_scene(_random_scene(), "k", sheet, kind="sheet")
+    assert read_kind(photo) == "photo" and read_kind(sheet) == "sheet"
+    assert b"threedit-scene-kind" not in photo.read_bytes()[:2000]
+    assert read_kind(tmp_path / "missing.ply") == "photo"
+
+
+def test_sheet_key_changes_with_pipeline_and_differs_from_photo(monkeypatch):
+    from threedit.scene import sheet_key
+
+    base = sheet_key(SHA)
+    assert base != scene_key(SHA, 50.0)
+    monkeypatch.setattr(C, "SHEET_PIPELINE_VERSION", C.SHEET_PIPELINE_VERSION + 1)
+    assert sheet_key(SHA) != base

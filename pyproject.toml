@@ -19,6 +19,16 @@ dependencies = [
     "pillow-heif>=1.9.0",
     "plyfile>=1.1.5",
     "imageio-ffmpeg>=0.8.2",
+    # Character sheets: Hunyuan3D-2mv shape model (vendored code), CLIP, u2net, meshes.
+    "transformers>=5.27",
+    "diffusers>=0.43",
+    "onnxruntime>=1.32",
+    "scikit-image>=0.26.0",
+    "trimesh>=5.2.5",
+    "einops>=0.8.2",
+    "scipy>=1.18.1",
+    "pyyaml>=6.0.5",
+    "safetensors>=0.8.0",
 ]
 
 [project.scripts]
@@ -47,6 +57,7 @@ dev = [
 [tool.ruff]
 target-version = "py313"
 line-length = 100
+extend-exclude = ["src/threedit/vendor"]  # third-party code, kept close to upstream
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "PTH"]
@@ -56,15 +67,16 @@ select = ["E", "F", "I", "B", "UP", "S", "PTH"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m 'not gpu and not ops'"
+addopts = "-m 'not gpu and not ops and not sheet'"
 markers = [
     "gpu: needs MPS and the SHARP model",
     "ops: slow environment checks",
+    "sheet: character-sheet models on MPS; downloads them on first run (bin/test sheet)",
 ]
 
 [tool.coverage.run]
 source = ["threedit"]
-omit = ["*/viewer/vendor/*"]
+omit = ["*/viewer/vendor/*", "*/threedit/vendor/*"]
 
 [tool.coverage.report]
 skip_empty = true
