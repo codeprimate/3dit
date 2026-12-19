@@ -35,6 +35,7 @@ dependencies = [
     # simplified mesh bone weights are solved on (trimesh's quadric decimation)
     "shapely>=2.2.0",
     "fast-simplification>=0.2.0",
+    "xatlas>=0.0.11",
 ]
 
 [project.scripts]

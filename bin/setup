@@ -24,5 +24,8 @@ fi
 if ! command -v ffmpeg >/dev/null 2>&1; then
   echo "ffmpeg not on PATH; 3dit will use the bundled one. Recommended: brew install ffmpeg" >&2
 fi
+if ! command -v basisu >/dev/null 2>&1; then
+  echo "basisu not on PATH; -f glb will write no KTX2 texture. Recommended: brew install basis_universal" >&2
+fi
 uv sync --group dev --quiet
 echo "ready: run uv run 3dit --help, or install the tool: uv tool install --editable ."

@@ -531,12 +531,13 @@ def place(points: np.ndarray, normals: np.ndarray, colors: np.ndarray, spacing: 
     )
 
 
-def build(mesh: trimesh.Trimesh, views: Views) -> tuple[Placed, SideLabel]:
-    """The scene's Gaussians, and which side the side view turned out to show."""
+def build(mesh: trimesh.Trimesh, views: Views) -> tuple[Placed, SideLabel, dict[str, Registration]]:
+    """The scene's Gaussians, which side the side view turned out to show, and each panel's
+    registered camera (color_points with them colors any other point of the surface)."""
     points, normals, spacing = sample(mesh, C.SHEET_POINTS)
     side, cameras = register_surface(points, views)
     colors = color_points(points, normals, views, side, cameras)
-    return place(points, normals, colors, spacing), side
+    return place(points, normals, colors, spacing), side, cameras
 
 
 def to_scene(placed: Placed) -> Scene:

@@ -424,6 +424,43 @@ def _sees(
     return (grid[cell[..., 0], cell[..., 1], cell[..., 2]] | near).all(axis=1)
 
 
+def _segment_distances(points: np.ndarray, joints: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(N, segments) each point's distance to each bone, and the nearest point on it."""
+    seg_dist = np.empty((len(points), len(SEGMENTS)))
+    seg_near = np.empty((len(points), len(SEGMENTS), 3))
+    for i, (_col, p, c) in enumerate(SEGMENTS):
+        a, ab = joints[p], joints[c] - joints[p]
+        s = np.clip(((points - a) @ ab) / max(float(ab @ ab), 1e-12), 0, 1)
+        seg_near[:, i] = a + s[:, None] * ab
+        seg_dist[:, i] = np.linalg.norm(points - seg_near[:, i], axis=1)
+    return seg_dist, seg_near
+
+
+def _radii(seg_dist: np.ndarray) -> np.ndarray:
+    """(segments,) each bone's median distance to the points nearest it; 0 when none are."""
+    owner = seg_dist.argmin(axis=1)
+    radius = np.zeros(seg_dist.shape[1])
+    for i in np.unique(owner):
+        radius[i] = np.median(seg_dist[owner == i, i])
+    return radius
+
+
+def bone_radii(points: np.ndarray, joints: np.ndarray) -> dict[str, float]:
+    """The body's thickness around each bone, keyed by the bone's parent joint.
+
+    Only parents with one child: pelvis and chest each own several bones, so their name
+    names no single one.
+    """
+    radius = _radii(_segment_distances(points, joints)[0])
+    names = [n for n, _p in C.RIG_JOINTS]
+    children = np.bincount(PARENTS[PARENTS >= 0], minlength=len(names))
+    return {
+        names[p]: float(radius[i])
+        for i, (_col, p, _c) in enumerate(SEGMENTS)
+        if children[p] == 1 and radius[i] > 0
+    }
+
+
 def _bone_distances(
     points: np.ndarray, joints: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -434,18 +471,8 @@ def _bone_distances(
     and an arm is thin. Measured from the axis alone, the side of a broad torso lies as near
     the arm as the spine, and the arm would take it.
     """
-    seg_dist = np.empty((len(points), len(SEGMENTS)))
-    seg_near = np.empty((len(points), len(SEGMENTS), 3))
-    for i, (_col, p, c) in enumerate(SEGMENTS):
-        a, ab = joints[p], joints[c] - joints[p]
-        s = np.clip(((points - a) @ ab) / max(float(ab @ ab), 1e-12), 0, 1)
-        seg_near[:, i] = a + s[:, None] * ab
-        seg_dist[:, i] = np.linalg.norm(points - seg_near[:, i], axis=1)
-    owner = seg_dist.argmin(axis=1)
-    radius = np.zeros(len(SEGMENTS))
-    for i in np.unique(owner):
-        radius[i] = np.median(seg_dist[owner == i, i])
-    surface = seg_dist - radius
+    seg_dist, seg_near = _segment_distances(points, joints)
+    surface = seg_dist - _radii(seg_dist)
     dist = np.full((len(points), len(COLUMNS)), np.inf)
     near = np.zeros((len(points), len(COLUMNS), 3))
     to_surface = np.full((len(points), len(COLUMNS)), np.inf)
@@ -529,29 +556,44 @@ def heat_weights(
     return w / np.maximum(w.sum(axis=1, keepdims=True), 1e-12)
 
 
-def quantize(w: np.ndarray) -> Skin:
-    """Each row's largest RIG_BONES_PER_SPLAT weights as uint8 summing to 255."""
-    k = C.RIG_BONES_PER_SPLAT
+def top_k(w: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
+    """Each row's k largest weights, renormalized to sum to 1, and their joint indices."""
     top = np.argsort(-w, axis=1)[:, :k]
     vals = np.take_along_axis(w, top, axis=1)
-    vals = vals / np.maximum(vals.sum(axis=1, keepdims=True), 1e-12) * 255
-    q = np.floor(vals).astype(int)
+    return COLUMNS[top], vals / np.maximum(vals.sum(axis=1, keepdims=True), 1e-12)
+
+
+def quantize(w: np.ndarray) -> Skin:
+    """Each row's largest RIG_BONES_PER_SPLAT weights as uint8 summing to 255."""
+    bones, vals = top_k(w, C.RIG_BONES_PER_SPLAT)
+    q = np.floor(vals * 255).astype(int)
     q[:, 0] += 255 - q.sum(axis=1)  # the rounding remainder goes to the largest
-    return Skin(COLUMNS[top].astype(np.uint8), q.astype(np.uint8))
+    return Skin(bones.astype(np.uint8), q.astype(np.uint8))
+
+
+def solve(
+    mesh: trimesh.Trimesh, joints: np.ndarray, faces: int
+) -> tuple[trimesh.Trimesh, np.ndarray]:
+    """A copy of `mesh` simplified to at most `faces`, and bone weights on its vertices.
+
+    Line of sight runs through the full mesh's inside, so simplifying never opens a path.
+    """
+    h = float(mesh.bounds[1, 1] - mesh.bounds[0, 1])
+    step = h / C.RIG_VOXELS
+    grid = occupancy(mesh, step)
+    if len(mesh.faces) > faces:
+        solve_mesh = mesh.simplify_quadric_decimation(face_count=faces)
+    else:
+        solve_mesh = mesh.copy()
+    solve_mesh.remove_unreferenced_vertices()
+    return solve_mesh, heat_weights(solve_mesh, joints, grid, step)
 
 
 def skin(mesh: trimesh.Trimesh, joints: np.ndarray, points: np.ndarray) -> Skin:
     """Per-splat bone weights for the surface `points` (mesh frame), from a simplified mesh."""
     from scipy.spatial import cKDTree
 
-    h = float(mesh.bounds[1, 1] - mesh.bounds[0, 1])
-    step = h / C.RIG_VOXELS
-    grid = occupancy(mesh, step)
-    solve_mesh = mesh
-    if len(mesh.faces) > C.RIG_SOLVE_FACES:
-        solve_mesh = mesh.simplify_quadric_decimation(face_count=C.RIG_SOLVE_FACES)
-    solve_mesh.remove_unreferenced_vertices()
-    w = heat_weights(solve_mesh, joints, grid, step)
+    solve_mesh, w = solve(mesh, joints, C.RIG_SOLVE_FACES)
     dist, idx = cKDTree(solve_mesh.vertices).query(points, k=C.RIG_BLEND_NEIGHBORS)
     blend = 1.0 / np.maximum(dist, 1e-6)
     blended = (w[idx] * blend[..., None]).sum(axis=1) / blend.sum(axis=1, keepdims=True)

@@ -104,6 +104,17 @@ class _Ffmpeg:
         return Check(name, ok, f"encoder {name}", None if ok else f"{why}brew install ffmpeg")
 
 
+def _basisu() -> Check:
+    """Only -f glb uses basisu, and it works without: absent is information, not a problem."""
+    import shutil
+
+    found = shutil.which(C.BASISU)
+    if found is None:
+        detail = "basisu not found; -f glb writes no KTX2 texture (brew install basis_universal)"
+        return Check("basisu", True, detail, info=True)
+    return Check("basisu", True, f"basisu ({found})")
+
+
 def _model(cache: ModelCache) -> Check:
     entry = cache.status()
     if not entry["present"]:
@@ -142,6 +153,7 @@ def default_checks(models: dict[str, ModelCache]) -> list[CheckFn]:
         ffmpeg.check,
         lambda: ffmpeg.encoder("libx264", ""),
         lambda: ffmpeg.encoder("libvpx-vp9", "needed for -f webm; "),
+        _basisu,
         lambda: _model(cache),
         *(
             (lambda k=kind, c=entry: _sheet_model(k, c))

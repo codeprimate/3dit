@@ -184,7 +184,11 @@ SHEET_STAGES = (
     ("color", "color", 8.0),
     ("rig", "rig", 10.0),
 )
-SHEET_OUTPUT_STAGES = {"html": ("page", "write page", 6.0), "video": ("video", "render video", 6.0)}
+SHEET_OUTPUT_STAGES = {
+    "html": ("page", "write page", 6.0),
+    "video": ("video", "render video", 6.0),
+    "glb": ("body", "write glb", 45.0),
+}
 # Sheet scenes (surface.py)
 SHEET_POINTS = 600_000  # flat Gaussians on the surface
 SHEET_HEIGHT = 1.8  # scene units: the figure's height
@@ -303,6 +307,23 @@ CACHE_APP_DIR = "3dit"
 DOWNLOAD_TIMEOUT_S = 30
 DOWNLOAD_CHUNK_BYTES = 1 << 20
 
+# -f glb: a rigged sheet as Pusherbot's body model (glb.py), contract pusherbot-body 1
+BODY_CONTRACT = "pusherbot-body"
+BODY_VERSION = 1  # asset.extras.pusherbotBody
+BODY_HEIGHT_M = 1.8  # sole (the mesh's lowest point) to head_end
+BODY_FACES = 40_000  # the contract caps triangles at 50,000 and aims for 20,000-40,000
+BODY_TEXTURE_PX = 2048  # the contract's cap
+BODY_TEXTURE_PAD = 4  # px between UV charts; less, and neighbors bleed in at far mip levels
+BODY_TEXTURE_BRUTE_FORCE = True  # xatlas tries every spot: ~10% more of the atlas, ~25 s
+BODY_JPEG_QUALITY = 90  # the core-glTF texture, 4:4:4 color: ~0.9 MB, ~41 dB PSNR
+BASISU = "basisu"  # Basis Universal's CLI; without it the GLB carries the JPEG alone
+# KHR_texture_basisu: ETC1S, mipmapped. ~0.7 MB, ~37 dB as the GPU decodes it, and about a
+# quarter of the JPEG's GPU memory. UASTC at quality 75 scores 43 dB but weighs ~3.4 MB.
+BODY_KTX2_ARGS = ("-etc1s", "-quality", "90", "-effort", "4", "-mipmap", "-ktx2")
+BASISU_TIMEOUT_S = 300
+BODY_HEAD_TEXEL_SCALE = 2.0  # the head's texels per cm over the rest's: face 1.6-1.9x sharper
+BODY_ROUGHNESS = 0.9  # painted color, not a shiny surface; metallic is 0
+
 # Scene file
 SCENE_FORMAT = 1
 SCENE_KEY_COMMENT = "threedit-scene-key"
@@ -321,12 +342,12 @@ FFMPEG_STDERR_TAIL_BYTES = 4096
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif", ".tif", ".tiff")
 
 # Output formats (-f). Each input gets <stem>.ply and <stem>.<format>.
-FORMATS = ("html", "mp4", "webm", "ply")
+FORMATS = ("html", "mp4", "webm", "ply", "glb")
 DEFAULT_FORMAT: Final = "html"
 VIDEO_FORMATS = ("mp4", "webm")
 
 # Output paths: an --output with a file suffix other than the format's is a usage error.
 OUTPUT_REJECT_SUFFIXES = frozenset(
-    {".mov", ".mkv", ".m4v", ".webm", ".mp4", ".avi", ".gif", ".html", ".htm", ".ply"}
+    {".mov", ".mkv", ".m4v", ".webm", ".mp4", ".avi", ".gif", ".html", ".htm", ".ply", ".glb"}
     | set(IMAGE_SUFFIXES)
 )

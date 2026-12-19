@@ -1,0 +1,89 @@
+"""-f glb through the CLI, with fake models: Pusherbot's body contract, and its refusals."""
+
+import shutil
+
+import pytest
+from body_contract import check, parse
+from fakes import Cli, FakePose
+
+from threedit import constants as C
+
+
+@pytest.fixture
+def cli(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(C, "SHEET_POINTS", 4000)  # coloring speed, not quality, is tested here
+    monkeypatch.setattr(C, "BASISU", "3dit-test-no-basisu")  # KTX2 only where a test asks
+    monkeypatch.setattr(C, "BODY_TEXTURE_PX", 256)  # every texel is painted from the panels
+    c = Cli(tmp_path, capsys)
+    for kind in ("shape", "segment", "classify", "person", "landmarks", "upscale", "pose"):
+        c.models[kind].path.write_bytes(b"\0")  # present: nothing downloads
+    return c
+
+
+def test_glb_meets_the_body_contract(cli):
+    """Guards a GLB that Pusherbot rejects: frame, skeleton, rest, caps, weights, marker."""
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"), "-f", "glb")
+    assert r.code == 0, r.err
+    assert cli.files() == {"hero.png", "hero.ply", "hero.glb"}
+    assert check((cli.work / "hero.glb").read_bytes()) == []
+    doc, _binary = parse((cli.work / "hero.glb").read_bytes())
+    assert [i["mimeType"] for i in doc["images"]] == ["image/jpeg"]
+    assert "extensionsUsed" not in doc
+    assert "basisu not found" in r.err
+
+
+@pytest.mark.skipif(shutil.which("basisu") is None, reason="needs basisu (basis_universal)")
+def test_glb_with_basisu_adds_a_ktx2_texture_and_keeps_the_jpeg(cli, monkeypatch):
+    """Guards a KTX2 the contract rejects, or one that leaves other viewers without a texture."""
+    monkeypatch.setattr(C, "BASISU", "basisu")
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"), "-f", "glb")
+    assert r.code == 0, r.err
+    data = (cli.work / "hero.glb").read_bytes()
+    assert check(data) == []
+    doc, _binary = parse(data)
+    assert [i["mimeType"] for i in doc["images"]] == ["image/jpeg", "image/ktx2"]
+    assert doc["textures"][0] == {
+        "sampler": 0,
+        "source": 0,
+        "extensions": {"KHR_texture_basisu": {"source": 1}},
+    }
+    assert doc["extensionsUsed"] == ["KHR_texture_basisu"] and "extensionsRequired" not in doc
+
+
+def test_glb_builds_the_sheet_again_instead_of_reusing_its_ply(cli):
+    """Guards -f glb reusing a .ply, which holds no mesh to export."""
+    src = cli.image("hero.png", "sheet_basic.png")
+    assert cli.run(src, "-f", "ply").code == 0
+    r = cli.run(src, "-f", "glb")
+    assert r.code == 0, r.err
+    assert len(cli.sheet_tools["shape"].calls) == 2
+
+
+def test_glb_of_an_unrigged_sheet_fails_naming_the_rig_gate(cli):
+    """Guards an unrigged sheet writing a GLB, or failing without saying which gate."""
+    cli.sheet_tools["pose"] = FakePose(scatter=True)
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"), "-f", "glb")
+    assert r.code == 1
+    assert "not rigged (" in r.err and "-f glb needs a rigged sheet" in r.err
+    assert not (cli.work / "hero.glb").exists()
+
+
+def test_glb_of_a_photo_fails_before_predicting(cli):
+    """Guards a photo spending a SHARP run before -f glb refuses it."""
+    r = cli.run(cli.image("a.png"), "-f", "glb")
+    assert r.code == 1
+    assert "-f glb needs a character sheet" in r.err
+    assert cli.predictor.calls == [] and not (cli.work / "a.glb").exists()
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [(["hero.ply"], "has no mesh"), (["hero.png", "--as", "photo"], "drop --as photo")],
+)
+def test_glb_usage_errors_say_what_to_change(cli, args, message):
+    """Guards -f glb on a .ply or with --as photo running a Job that cannot succeed."""
+    cli.image("hero.png", "sheet_basic.png")
+    (cli.work / "hero.ply").write_text("ply\n")
+    r = cli.run(*[cli.work / a if a.startswith("hero") else a for a in args], "-f", "glb")
+    assert r.code == 2
+    assert message in r.err

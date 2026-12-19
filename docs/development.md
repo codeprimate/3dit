@@ -5,7 +5,7 @@
 ## Setup
 
 ```bash
-bin/setup                          # uv sync --group dev; warns if ffmpeg is missing
+bin/setup                          # uv sync --group dev; warns if ffmpeg or basisu is missing
 bin/doctor                         # 3dit doctor from source: MPS, ffmpeg encoders, model, versions
 uv tool install --editable .       # the global `3dit`; follows source edits
 ```
@@ -23,7 +23,7 @@ uv tool install --editable .       # the global `3dit`; follows source edits
 
 | Command | Does |
 |---|---|
-| `bin/setup` | `uv sync --group dev`. Idempotent. |
+| `bin/setup` | `uv sync --group dev`. Idempotent. Warns when ffmpeg or `basisu` (for `-f glb`'s KTX2 texture) is missing. |
 | `bin/doctor` | `uv run 3dit doctor`. No network. |
 | `uv run 3dit ...` | Run the CLI from source. |
 | `bin/test` | Lint, then unit and CLI tests. |
@@ -64,6 +64,8 @@ Pure planning code needs no GPU. Only `predict.py` and `render.py` import torch,
 | `warp.py` | The landmark warp: a thin-plate spline that moves the side view's face onto the front's, and the gate that skips drawn styles. |
 | `upscale.py` | RealESRGAN_x4plus through easyupscaler's `SpandrelBackend` (extra architectures off; they need `torch.jit.script`): the views upscaled 4x for coloring only, alpha by Lanczos, landmarks scaled. |
 | `classify.py` | CLIP ViT-L/14's image encoder: full-body view or extra. Prompt embeddings live in `clip/`. |
+| `basis.py` | `basisu` (Homebrew `basis_universal`): the body texture to KTX2, through a private temporary folder. |
+| `glb.py` | `-f glb`, pure: a rigged sheet as Pusherbot's body model. The mesh simplified to 40k faces with its own bone-heat weights (`rig.solve`), an xatlas UV unwrap, a 2048 px texture painted from the upscaled panels through a `paint` callback, the head at 2x the texels per cm (JPEG, plus KTX2 when `basisu` is present), and a hand-written GLB (one skinned mesh, rotation-free joints). |
 | `rig.py` | Rigging, pure: renders the colored surface from 12 sides, places Halpe-26 keypoints in 3D, fixes left and right, builds and snaps the 22-joint skeleton, and gates it. Then bone-heat weights on a simplified copy of the mesh, with line of sight through a voxel grid of its inside, and each splat's top 4 as uint8. Hides the walk clip when the legs score low. |
 | `pose.py` | RTMPose-x (Halpe-26) through onnxruntime: body keypoints in one figure's box, for rigging. The model's own crop and SimCC decoding, without rtmlib or OpenCV. |
 | `shape.py` | Character sheets: Hunyuan3D-2mv `-fast` on MPS, three views to a mesh; mesh cleanup. |
@@ -88,6 +90,7 @@ Pure planning code needs no GPU. Only `predict.py` and `render.py` import torch,
 | sheet | `tests/sheet` | `sheet` | `bin/test sheet` (MPS and the sheet models; minutes, on demand only) |
 
 - CLI tests call `cli.main` in-process with fakes from `tests/fakes.py`: a predictor that returns a small synthetic scene and a renderer that returns gradient frames. Real ffmpeg runs.
+- `tests/body_contract.py` checks a GLB against Pusherbot's body contract, `tests/fixtures/body-model.contract.json` (copied from Pusherbot; the two change together).
 - `tests/fixtures/` holds small synthetic images; `make_fixtures.py` regenerates them. Never commit personal photos or third-party art.
 
 ## Scoring sheet color
@@ -106,7 +109,7 @@ The baseline is whatever the `.ply` holds. To compare against the committed code
 
 ## Rules that must hold
 
-- **No leftovers.** Image-derived data lands only in the outputs asked for: `<stem>.ply` and `<stem>.<format>`. Frames go to ffmpeg through a pipe; every write is a `.part` renamed into place, removed on failure, Ctrl-C, SIGTERM or SIGHUP. The GPU test checks home, temp and cache folders after a real run.
+- **No leftovers.** Image-derived data lands only in the outputs asked for: `<stem>.ply` and `<stem>.<format>`. Frames go to ffmpeg through a pipe. The one exception: `basisu` reads and writes files only, so `-f glb`'s texture passes through a private temporary folder removed on every exit. Every write is a `.part` renamed into place, removed on failure, Ctrl-C, SIGTERM or SIGHUP. The GPU test checks home, temp and cache folders after a real run.
 - **No surprise overwrites.** An existing output is skipped without `--force`. A `.ply` without 3dit's key comment is never replaced without `--force`. An output that would overwrite an input is a usage error.
 - **No network but the models.** The only downloads are the model files in `models.registry()`, each pinned by URL and SHA-256. The page inlines all its code and loads nothing remote; the vendored three.js and Spark were verified against their npm sha512.
 - **Model cache is ours alone.** `models clear` removes only files directly in `$XDG_CACHE_HOME/3dit/models`, follows no link, and needs `--yes`.

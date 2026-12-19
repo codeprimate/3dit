@@ -177,6 +177,7 @@ def test_cli_d2a_real_doctor_reports_every_check(cli):
         "ffmpeg",
         "libx264",
         "libvpx-vp9",
+        "basisu",
         "model",
         "shape_model",
         "segment_model",
@@ -207,4 +208,5 @@ def test_cli_usage_errors_exit_2_with_the_fix(cli):
     )
     r = cli.run("a.jpg", "a.png")
     assert r.err == "error: a.png: output a.html is also the output of a.jpg\n"
-    assert cli.run("a.jpg", "-f", "gif").err == "error: -f must be one of html, mp4, webm, ply\n"
+    bad_format = cli.run("a.jpg", "-f", "gif").err
+    assert bad_format == "error: -f must be one of html, mp4, webm, ply, glb\n"

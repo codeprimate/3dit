@@ -43,6 +43,7 @@ Each image gets two files beside it: `photo.ply`, the 3D scene, and `photo.<form
 | `mp4` | A looping video, H.264. Plays everywhere. |
 | `webm` | A looping video, VP9. About a third the size of the MP4. |
 | `ply` | The scene only. |
+| `glb` | A rigged character sheet as one skinned, textured glTF model for [Pusherbot](#models-for-pusherbot). Sheets only. |
 
 | Option | Does |
 |---|---|
@@ -82,6 +83,15 @@ From a sheet, [Hunyuan3D-2mv](https://github.com/Tencent-Hunyuan/Hunyuan3D-2) bu
 - **Colors:** each view is upscaled 4x (RealESRGAN) before painting, so eyes, brows and lips stay crisp. The side not shown on the sheet is painted from the side view, mirrored. On a photoreal sheet, the side view's face is first moved onto the front view's by matched landmarks (eyes, brows, mouth, chin), so the face stays single as the figure turns. Anime sheets draw profiles too far from their fronts for this, and are left as drawn.
 - **Transparent PNGs:** a sheet with its own transparency skips the background remover.
 
+## Models for Pusherbot
+
+`3dit sheet.png -f glb` writes `sheet.glb`: the figure as one skinned mesh in Pusherbot's body contract (`pusherbot-body 1`, in [tests/fixtures/body-model.contract.json](tests/fixtures/body-model.contract.json)). It opens in any glTF viewer.
+
+- About 40,000 triangles, a 2048 px texture painted from the sheet's panels (the head at twice the detail of the rest), and the rig's 22 joints with 4 bone weights per vertex.
+- The texture is a JPEG every viewer reads, plus a KTX2 copy (`KHR_texture_basisu`) that takes about a quarter of the GPU memory. The KTX2 needs `basisu`: `brew install basis_universal`. Without it the GLB carries the JPEG alone, and the row says so.
+- Meters, +Y up, facing +Z, the character's left toward +X. Soles on y = 0, the pelvis over the origin, 1.8 m from sole to the top of the head.
+- The rest pose is the sheet's pose, every joint rotation-free. `skins[0].extras.pusherbot` holds each limb's thickness, keyed by the bone's parent joint.
+- Sheets only, and only rigged ones: an unrigged sheet fails and names the check it failed. The `.ply` keeps no mesh, so every `-f glb` run builds the sheet again (about 3 minutes). A `.ply` input is a usage error.
 ## The page
 
 The page starts at the photo's own view and lets you look around within the limits one photo allows: 20° to each side, 10° up or down. A character sheet's page starts at the front and turns all the way around, 30° up or down.

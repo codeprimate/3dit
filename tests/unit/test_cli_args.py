@@ -58,9 +58,9 @@ def test_bad_format_is_usage_error(capsys):
     """Guards an unknown format reaching the pipeline instead of exiting 2 with the choices."""
     with pytest.raises(UsageError) as e:
         cli.parse_args(["a.jpg", "-f", "gif"])
-    assert str(e.value) == "-f must be one of html, mp4, webm, ply"
+    assert str(e.value) == "-f must be one of html, mp4, webm, ply, glb"
     assert cli.main(["a.jpg", "-f", "gif"]) == 2
-    assert capsys.readouterr().err == "error: -f must be one of html, mp4, webm, ply\n"
+    assert capsys.readouterr().err == "error: -f must be one of html, mp4, webm, ply, glb\n"
 
 
 def test_version_text():

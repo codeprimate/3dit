@@ -18,6 +18,7 @@ import time
 import traceback
 import warnings
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -39,6 +40,7 @@ from threedit.contracts import (
     SceneKind,
     Segmenter,
     ShapePredictor,
+    SideLabel,
     SourceImage,
     Upscaler,
     UsageError,
@@ -63,7 +65,7 @@ if TYPE_CHECKING:
     import numpy as np
     import trimesh
 
-    from threedit.surface import Placed
+    from threedit.surface import Placed, Registration
 
 log = logging.getLogger("threedit")
 
@@ -90,6 +92,8 @@ Formats (-f, --format)
   mp4    a looping video, H.264
   webm   a looping video, VP9 (smaller)
   ply    the scene only
+  glb    a rigged sheet as a skinned, textured model for Pusherbot (sheets only;
+         builds the sheet again each run: the mesh is not kept)
 
 Options
   -o, --output PATH   file (one image) or folder [beside each image]
@@ -119,6 +123,9 @@ SheetFactory = Callable[[str, ModelCache], SheetTool]  # (kind in the registry, 
 
 SHEET_MODEL_TEXT = C.SHEET_MODEL_TEXT
 NOT_A_SHEET = "found {n} full-body views; a sheet needs front, side and rear, left to right"
+GLB_NEEDS_SHEET = "-f glb needs a character sheet; this image is a photo"
+GLB_NOT_RIGGED = "not rigged ({reason}); -f glb needs a rigged sheet"
+KTX2_MISSING = "basisu not found: JPEG texture only; brew install basis_universal for KTX2"
 
 
 # --- argument parsing ----------------------------------------------------------------------
@@ -175,6 +182,8 @@ def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
         if ns.as_kind.lower() not in ("sheet", "photo"):
             raise UsageError("--as must be sheet or photo")
         opts["as_kind"] = ns.as_kind.lower()
+        if opts["as_kind"] == "photo" and fmt == "glb":
+            raise UsageError("-f glb needs a character sheet; drop --as photo")
     return Options(
         inputs=ns.images,
         output=ns.output,
@@ -224,6 +233,7 @@ class _Run:
         self.tools: dict[str, SheetTool] = {}  # sheet models, by registry kind
         self.pipe: Pipeline | None = None  # the current sheet's plan; None for a photo
         self.photo_note = ""  # why an image that looked like a sheet became a photo
+        self.made: _Made | None = None  # the sheet this Job built, for -f glb
         self.tool_errors: dict[str, str] = {}
         self.written: list[Path] = []  # every output this run wrote, for stdout
 
@@ -297,7 +307,7 @@ class _Run:
         """Run one Job: the scene, then the output. "written" or "skipped"; failure raises."""
         opts, rep, out = self.options, self.rep, job.output_path
         started = time.monotonic()
-        self.pipe, self.photo_note = None, ""
+        self.pipe, self.photo_note, self.made = None, "", None
         for path in {out, job.ply_path}:
             part_path(path).unlink(missing_ok=True)  # from a run that was killed
         if out.exists() and not opts.force:
@@ -329,6 +339,8 @@ class _Run:
             self.write_page(job, name, the_scene, pixels, kind)
         elif opts.format in C.VIDEO_FORMATS:
             self.render_video(job, name, the_scene, kind)
+        elif opts.format == "glb":
+            self.write_body(job, name)
         rep.written(name, out.name, out.stat().st_size, time.monotonic() - started, note)
         self.written.append(out)
         return "written"
@@ -338,7 +350,8 @@ class _Run:
         opts = self.options
         focal = imaging.resolve_focal(img.exif, opts.focal_35mm)
         existing = scene.read_key(job.ply_path)
-        renew = opts.format == "ply" and opts.force
+        # -f glb needs the mesh, which the .ply does not keep: the sheet is built again
+        renew = (opts.format == "ply" and opts.force) or opts.format == "glb"
         if opts.as_kind != "photo":
             key = scene.sheet_key(img.sha256)
             if existing == key and not renew:
@@ -353,6 +366,8 @@ class _Run:
                     views, extras = found
                     made = self.sheet_for(job, name, views, extras, existing, img.sha256)
                     return (*made, "sheet")
+        if opts.format == "glb":
+            raise JobError(GLB_NEEDS_SHEET + (f" ({self.photo_note})" if self.photo_note else ""))
         the_scene, note = self.scene_for(job, name, img, focal)
         if self.photo_note:
             note += f" · {self.photo_note}"
@@ -462,17 +477,19 @@ class _Run:
             upscaler.release()
         pipe.done(f"{upscaler.scale}x")
         pipe.start("color")
-        placed, side = surface.build(mesh, sharp_views)
+        placed, side, cameras = surface.build(mesh, sharp_views)
         log.debug("%s: side view faces %s", name, side)
         pipe.done(f"side view faces {side}")
         pipe.start("rig")
-        the_rig = self.rig_for(name, mesh, placed)
+        the_rig, why = self.rig_for(name, mesh, placed)
+        self.made = _Made(mesh, placed, the_rig, why, sharp_views, side, cameras)
         the_scene = surface.to_scene(placed)
         rep.step(name, "saving scene")
         key = scene.sheet_key(img_sha)
         scene.save_scene(the_scene, key, job.ply_path, kind="sheet", rig=the_rig)
         pipe.done("rigged" if the_rig is not None else "not rigged")
-        output = next((k for k, _l, _t in self.sheet_stages() if k in ("page", "video")), None)
+        outputs = ("page", "video", "body")
+        output = next((k for k, _l, _t in self.sheet_stages() if k in outputs), None)
         if output is not None:
             pipe.start(output)  # the Job's result row ends the block
         what = "sheet replaced" if existing is not None else "sheet"
@@ -480,8 +497,8 @@ class _Run:
         rigged = " · rigged" if the_rig is not None else ""
         return the_scene, f"{what} · side faces {side}{rigged}{ignored}"
 
-    def rig_for(self, name: str, mesh: trimesh.Trimesh, placed: Placed) -> Rig | None:
-        """The figure's rig, or None when it fails the quality gate (the reason: --verbose).
+    def rig_for(self, name: str, mesh: trimesh.Trimesh, placed: Placed) -> tuple[Rig | None, str]:
+        """The figure's rig, or None and the quality gate's reason (logged for --verbose).
 
         Rigging is an enhancement: only the pose model failing to load fails the Job.
         """
@@ -494,8 +511,8 @@ class _Run:
         log.debug("%s: rig stage %.1f s", name, time.perf_counter() - started)
         if isinstance(found, rig.GateFailure):
             log.debug("%s: not rigged: %s", name, found.reason)
-            return None
-        return found
+            return None, found.reason
+        return found, ""
 
     def scene_for(
         self, job: Job, name: str, img: SourceImage, focal: FocalEstimate
@@ -552,6 +569,38 @@ class _Run:
         with atomic(job.output_path) as part:
             part.write_text(html, encoding="utf-8")
 
+    def write_body(self, job: Job, name: str) -> None:
+        """The rigged sheet this Job just built, as Pusherbot's body model."""
+        from threedit import basis, glb, surface
+
+        made = self.made
+        if made is None:  # sheet_or_photo builds a sheet or fails for -f glb
+            raise RuntimeError("-f glb reached write_body without a sheet built in this Job")
+        if made.rig is None:
+            raise JobError(GLB_NOT_RIGGED.format(reason=made.why))
+        self.rep.step(name, "writing glb")
+        placed = made.placed
+
+        def paint(points: np.ndarray, normals: np.ndarray) -> np.ndarray:
+            colors = surface.color_points(points, normals, made.views, made.side, made.cameras)
+            return surface.linear_to_srgb(colors)
+
+        self.rep.step(name, "painting texture")
+        started = time.perf_counter()
+        body = glb.build(made.mesh, placed.to_mesh(made.rig.joints.astype(float)), paint)
+        log.debug("%s: glb body %.1f s", name, time.perf_counter() - started)
+        ktx2, basisu = None, basis.find_basisu()
+        if basisu is None:
+            self.rep.warn(name, KTX2_MISSING)
+        else:
+            self.rep.step(name, "compressing texture")
+            try:
+                ktx2 = basis.encode_ktx2(body.texture, basisu)
+            except basis.BasisError as err:
+                self.rep.warn(name, f"{err}; the GLB carries the JPEG texture alone")
+        with atomic(job.output_path) as part:
+            part.write_bytes(glb.pack(body, ktx2))
+
     def render_video(self, job: Job, name: str, the_scene: Scene, kind: SceneKind) -> None:
         """Plan the swing (a photo) or the turn (a sheet) from the scene's own camera, then
         render every frame into ffmpeg."""
@@ -582,6 +631,19 @@ class _Run:
                 enc.write(renderer.render(render_plan, k))
                 rep.progress(name, "rendering", k + 1, n)
             rep.step(name, "finishing video")
+
+
+@dataclass(frozen=True)
+class _Made:
+    """A sheet built in this Job: what -f glb needs beyond the scene."""
+
+    mesh: trimesh.Trimesh
+    placed: Placed
+    rig: Rig | None
+    why: str  # the rig gate's reason when rig is None
+    views: Views  # the upscaled panels the scene was colored from
+    side: SideLabel
+    cameras: dict[str, Registration]
 
 
 def amount_of(kind: str) -> str:

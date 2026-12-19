@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 type Scene = tuple[Gaussians3D, SceneMetaData]
 
 FocalSource = Literal["--focal", "EXIF", "default"]  # shown in the row note
-Format = Literal["html", "mp4", "webm", "ply"]
+Format = Literal["html", "mp4", "webm", "ply", "glb"]
 SceneKind = Literal["photo", "sheet"]
 
 

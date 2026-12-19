@@ -54,6 +54,8 @@ def resolve_outputs(inputs: list[Path], output: Path | None, fmt: str) -> list[t
     for src, out in zip(inputs, outs, strict=True):
         if is_scene(src) and fmt == "ply":
             raise UsageError(f"{src.name} is already a scene; pick -f html, mp4 or webm")
+        if is_scene(src) and fmt == "glb":
+            raise UsageError(f"{src.name} has no mesh; -f glb needs the sheet image")
         pairs.append((out, src if is_scene(src) else out.with_suffix(".ply")))
     return pairs
 

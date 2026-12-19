@@ -296,3 +296,14 @@ def test_a_hand_on_the_thigh_leaves_the_thigh_its_own():
     sk = rig.skin(close, joints, thigh)
     arm = [rig.JOINT[f"{s}_{j}"] for s in "lr" for j in ("elbow", "wrist")]
     assert (np.isin(sk.bones, arm) * sk.weights).sum(axis=1).tolist() == [0, 0]
+
+
+def test_bone_radii_name_only_bones_their_parent_identifies():
+    """Guards a radius keyed by pelvis or chest, which each own several bones."""
+    from fakes import FIGURE_KEYPOINTS, figure_mesh
+
+    mesh = figure_mesh()
+    X = np.array([FIGURE_KEYPOINTS[n] for n in C.HALPE26], float)
+    radii = rig.bone_radii(np.asarray(mesh.vertices), rig.build(mesh, X))
+    assert radii and not {"pelvis", "chest"} & radii.keys()
+    assert all(r > 0 for r in radii.values())

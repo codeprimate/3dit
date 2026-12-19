@@ -1,0 +1,197 @@
+{
+  "contract": "pusherbot-body",
+  "version": 1,
+  "doc": "docs/body-model.md",
+  "file": {
+    "format": "glb",
+    "gltf": "2.0",
+    "externalResources": false,
+    "maxBytes": 33554432,
+    "markers": {
+      "asset.extras.pusherbotBody": 1
+    }
+  },
+  "frame": {
+    "units": "meters",
+    "up": "+Y",
+    "facing": "+Z",
+    "characterLeft": "+X",
+    "soleY": 0,
+    "pelvisXZ": [
+      0,
+      0
+    ],
+    "toeAboveSole": 0.04,
+    "heightRange": [
+      1.5,
+      2.1
+    ],
+    "gameHeight": 1.8
+  },
+  "skeleton": {
+    "joints": [
+      {
+        "index": 0,
+        "name": "pelvis",
+        "parent": null
+      },
+      {
+        "index": 1,
+        "name": "spine",
+        "parent": "pelvis"
+      },
+      {
+        "index": 2,
+        "name": "chest",
+        "parent": "spine"
+      },
+      {
+        "index": 3,
+        "name": "neck",
+        "parent": "chest"
+      },
+      {
+        "index": 4,
+        "name": "head",
+        "parent": "neck"
+      },
+      {
+        "index": 5,
+        "name": "head_end",
+        "parent": "head"
+      },
+      {
+        "index": 6,
+        "name": "l_shoulder",
+        "parent": "chest"
+      },
+      {
+        "index": 7,
+        "name": "l_elbow",
+        "parent": "l_shoulder"
+      },
+      {
+        "index": 8,
+        "name": "l_wrist",
+        "parent": "l_elbow"
+      },
+      {
+        "index": 9,
+        "name": "l_hand_end",
+        "parent": "l_wrist"
+      },
+      {
+        "index": 10,
+        "name": "r_shoulder",
+        "parent": "chest"
+      },
+      {
+        "index": 11,
+        "name": "r_elbow",
+        "parent": "r_shoulder"
+      },
+      {
+        "index": 12,
+        "name": "r_wrist",
+        "parent": "r_elbow"
+      },
+      {
+        "index": 13,
+        "name": "r_hand_end",
+        "parent": "r_wrist"
+      },
+      {
+        "index": 14,
+        "name": "l_hip",
+        "parent": "pelvis"
+      },
+      {
+        "index": 15,
+        "name": "l_knee",
+        "parent": "l_hip"
+      },
+      {
+        "index": 16,
+        "name": "l_ankle",
+        "parent": "l_knee"
+      },
+      {
+        "index": 17,
+        "name": "l_toe",
+        "parent": "l_ankle"
+      },
+      {
+        "index": 18,
+        "name": "r_hip",
+        "parent": "pelvis"
+      },
+      {
+        "index": 19,
+        "name": "r_knee",
+        "parent": "r_hip"
+      },
+      {
+        "index": 20,
+        "name": "r_ankle",
+        "parent": "r_knee"
+      },
+      {
+        "index": 21,
+        "name": "r_toe",
+        "parent": "r_ankle"
+      }
+    ],
+    "restRotation": "identity",
+    "restScale": "identity",
+    "tips": [
+      "head_end",
+      "l_hand_end",
+      "r_hand_end",
+      "l_toe",
+      "r_toe"
+    ],
+    "tipsCarryWeight": false
+  },
+  "mesh": {
+    "primitives": 1,
+    "skinned": true,
+    "weightsPerVertex": 4,
+    "weightSum": 1.0,
+    "weightSumTolerance": 0.01,
+    "maxTriangles": 50000,
+    "targetTriangles": [
+      20000,
+      40000
+    ],
+    "normals": "smooth",
+    "color": {
+      "preferred": "baseColorTexture",
+      "alternative": "COLOR_0"
+    },
+    "maxTexturePx": 2048,
+    "optionalTextures": [
+      "normal",
+      "occlusion",
+      "emissive"
+    ],
+    "extensionsSupported": [
+      "KHR_materials_unlit",
+      "KHR_texture_basisu",
+      "KHR_mesh_quantization",
+      "KHR_texture_transform",
+      "KHR_materials_emissive_strength"
+    ]
+  },
+  "materials": {
+    "policy": "rendered as is; the game never restyles the player"
+  },
+  "hints": {
+    "skins[0].extras.pusherbot": {
+      "type": "object",
+      "description": "collider radius in meters per bone, keyed by the bone's parent joint name",
+      "example": {
+        "l_elbow": 0.045
+      }
+    }
+  }
+}
