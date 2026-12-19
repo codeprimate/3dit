@@ -111,6 +111,15 @@ Without jaw points Asta (anime) needs only 3.5%, so the gate sits at 2.75%, betw
 
 Fit a per-view color correction (a 3×3 matrix or per-channel gain and offset, in linear RGB) so views agree on the points they share. Solve by least squares over the overlap band, with the front view fixed. Waechter's "global seam leveling" is the fuller version: a smooth per-vertex offset field that zeroes color jumps at seams. Either one goes with option 2.
 
+Tried and dropped (2026-12-18), twice:
+
+- **Global matrices**, before the landmark warp. The overlap paired hair with skin, so the fits ran wild.
+- **A smooth gain field**, after the warp. Fit on overlap points of matching chromaticity, Gaussian-smoothed over the surface, front fixed. Two versions:
+  - relaxed to the panel's median: it darkened the whole side panel;
+  - fading to no change away from the seam, per channel or brightness only: it still turned Mara's side face darker and grayer.
+
+The overlap measures each panel's own shading: the front sees the cheek at a grazing angle, darker, and the side sees it lit. So the fit chases shading, not tone. The fix is delighting each panel first (Hunyuan3D-Paint, option 7). Saved as `tmp/lighting-match.patch`.
+
 ### 4. Register the interior, not just the outline
 
 Options, simplest first:
