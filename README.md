@@ -17,7 +17,7 @@ Apple's [SHARP](https://github.com/apple/ml-sharp) model infers a photo's scene 
 - An Apple Silicon Mac with macOS 14 or later
 - [uv](https://docs.astral.sh/uv/): `curl -LsSf https://astral.sh/uv/install.sh | sh`
 - For video, ffmpeg: `brew install ffmpeg` (3dit falls back to a bundled copy)
-- About 3 GB of disk for the photo model, downloaded on first use; 6.8 GB more for character sheets, on the first sheet
+- About 3 GB of disk for the photo model, downloaded on first use; 7.1 GB more for character sheets, on the first sheet
 - For character sheets, 32 GB of memory or more (64 GB is comfortable)
 
 ## Install
@@ -76,9 +76,9 @@ A character sheet shows one character three times, side by side on a plain backg
 From a sheet, [Hunyuan3D-2mv](https://github.com/Tencent-Hunyuan/Hunyuan3D-2) builds the character's shape from the three views, then 3dit paints it with the sheet's own colors. The page turns all the way around, and `-f mp4` or `-f webm` is a seamless 360° turntable. `--angle` and `--focal` do not apply.
 
 - **Time:** about 3 minutes per new sheet on an M1 Max, with a progress bar and the time left. The scene is reused after that, like a photo's: a page or video takes seconds.
-- **First sheet:** downloads 6.8 GB: the shape model (4.9 GB), a view classifier (1.7 GB) and a background remover (176 MB).
+- **First sheet:** downloads 7.1 GB: the shape model (4.9 GB), a view classifier (1.7 GB), a background remover (176 MB), and a person detector (202 MB) and landmark model (134 MB) that line the side view's face up with the front's.
 - **Memory:** shaping peaks at 18–34 GB of the Mac's shared memory. 3dit keeps one large model loaded at a time.
-- **Colors:** the side not shown on the sheet is painted from the side view, mirrored.
+- **Colors:** the side not shown on the sheet is painted from the side view, mirrored. On a photoreal sheet, the side view's face is first moved onto the front view's by matched landmarks (eyes, brows, mouth, chin), so the face stays single as the figure turns. Anime sheets draw profiles too far from their fronts for this, and are left as drawn.
 - **Transparent PNGs:** a sheet with its own transparency skips the background remover.
 
 ## The page
@@ -97,7 +97,7 @@ Everything is inside the file: the scene, the viewer, and a copy of the original
 
 ## Models and disk
 
-The SHARP model (2.8 GB) downloads on first use, and the three sheet models (6.8 GB) on the first character sheet, all to `~/.cache/3dit/models`, or `$XDG_CACHE_HOME/3dit/models`. Each download is pinned by checksum.
+The SHARP model (2.8 GB) downloads on first use, and the five sheet models (7.1 GB) on the first character sheet, all to `~/.cache/3dit/models`, or `$XDG_CACHE_HOME/3dit/models`. Each download is pinned by checksum.
 
 ```bash
 3dit models                 # where they are, their sizes, what each is for

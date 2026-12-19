@@ -14,6 +14,7 @@ Read [docs/development.md](docs/development.md) (commands, code map, rules) and 
 | `bin/test [unit\|cli\|gpu\|sheet\|ops\|cov\|all]` | lint, tests, coverage |
 | `bin/lint [--fix]` | ruff check and format |
 | `bin/audit` | security lint and dependency advisories |
+| `bin/score-sheet [--contact] IMAGE...` | score sheet coloring against its panels; before/after contact sheets |
 
 ## Rules
 

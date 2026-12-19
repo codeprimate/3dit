@@ -45,9 +45,11 @@ flowchart TD
     C --> L{"CLIP: 3+ full-body<br/>views?"}
     L -- no --> P
     L -- yes --> V["Front, side, rear: the three<br/>left-most bodies; the toes test<br/>guesses the side's facing"]
-    V --> H["Hunyuan3D-2mv -fast: 30 steps,<br/>FlashVDM decode, a mesh"]
+    V --> D["Landmarks: YOLOX person box,<br/>DWPose 133 keypoints (front, side)"]
+    D --> H["Hunyuan3D-2mv -fast: 30 steps,<br/>FlashVDM decode, a mesh"]
     H --> F["Facing: silhouette fit at ±90°"]
-    F --> O["Color 600k surface points<br/>from the views"]
+    F --> R["Landmark warp: the side view's<br/>face onto the front's (photoreal)"]
+    R --> O["Color 600k surface points<br/>from the views"]
     O --> W["Flat Gaussians, saved as sheet.ply"]
     W --> S
     S -- html --> X[("full-turn page")]
@@ -58,6 +60,7 @@ flowchart TD
 - **Facing.** The shape model needs to know which way the side view faces. A silhouette test guesses first: toes stick out ahead of the ankles. After shaping, the mesh's silhouette at +90° and −90° is compared with the side view, and the better fit decides. A wrong guess barely changes the shape.
 - **Color.** Hunyuan3D-2mv's texture stage needs CUDA, so 3dit paints the shape itself. Each surface point is projected into each view (orthographic). Each view is fitted to the mesh by a short search over scale and offset that best overlays the mesh's silhouette on the view's mask, starting from aligned centroids so stray hair or a floor shadow can't skew it. Then a per-row stretch lines each band of rows' outer edges up with the mask's, within limits: a sheet's views rarely agree on proportions, and a head drawn less deep than the mesh would put the side view's eye and nose on the mesh's cheek. A point's color blends the views that see it, weighted by how squarely they face it and how far it lies inside the view's mask. A depth test keeps hidden points from taking a view's color, and each mask is eroded so a pale edge halo stays off. The side the sheet does not show takes the side view, mirrored, only where no real view reaches.
 - **Known limit.** Views are placed at exactly 0°, 90° and 180°. A "side" view drawn a little toward three-quarters paints its face slightly onto the hair. Neither outlines nor flat cartoon colors pin the true angle down reliably (both were tried).
+- **Landmark warp.** A sheet's side view rarely draws the eye, brow and mouth where its front view puts them on the mesh: about 4.5 cm apart on a photoreal sheet, so at 45°, where the two views blend, the figure shows two faces. YOLOX (trained on HumanArt, so it finds drawn figures) boxes the figure, and DWPose marks 133 whole-body keypoints on the front and side views, through onnxruntime with rtmlib's pre- and post-processing ported to NumPy. Each front landmark goes to its mesh point and then to a side-view pixel. A thin-plate spline moves the side view's lookup so its own landmark lands there; zero-shift anchors along the outline, at the nose tip and over the body below the shoulders keep the rest in place. Eyes, eye corners, brow ends, mouth corners and the chin are used; the jaw and ears dragged hair across the head and stay off. Anime sheets draw profiles their front views do not match (shifts of 3.5% of the height and more, against 1.3–2% for photoreal ones), and warping that far tears faces: a sheet whose largest shift passes 2.75% stays unwarped.
 - **Scene.** 600,000 flat discs on the surface, in SHARP's PLY format with a `threedit-scene-kind sheet` comment. The figure is 1.8 units tall, facing the camera; the scene camera frames the whole turn.
 - **Key.** A sheet's key hashes the image bytes, the shape model, the pipeline version and the file format. A rerun reads only the header and loads no model.
 
@@ -123,6 +126,8 @@ flowchart LR
 | [Hunyuan3D-2mv](https://huggingface.co/tencent/Hunyuan3D-2mv) `-fast` | code `f8db630` (vendored), weights `3a761b5` | Three views to a mesh, for character sheets |
 | [CLIP](https://huggingface.co/openai/clip-vit-large-patch14) ViT-L/14 | `32bd642` | Image encoder only: full-body view or extra |
 | [u2net](https://github.com/xuebinqin/U-2-Net) | rembg's ONNX file | Background removal, through onnxruntime (no rembg) |
+| [YOLOX-l HumanArt](https://github.com/open-mmlab/mmpose/tree/main/projects/rtmpose) | OpenMMLab's ONNX `ce1d7a62` | Person box for the landmark model, through onnxruntime |
+| [DWPose-l](https://github.com/IDEA-Research/DWPose) | `dw-ll_ucoco_384.onnx`, revision `1a71441` | 133 whole-body landmarks, through onnxruntime (no rtmlib) |
 | [metalsplat](https://github.com/tchauffi/metalsplat) | v0.3.0 | Gaussian rasterizer on Metal; SHARP's own renderer needs CUDA |
 | PyTorch | 2.16 | Tensors on the Apple GPU (MPS), under both of the above |
 | ffmpeg | Homebrew, or the bundled imageio-ffmpeg | H.264 and VP9 encoding |
@@ -168,9 +173,10 @@ Character sheets, on an M1 Max that was busy with other work, so these are upper
 | --- | --- |
 | Gate | 3–20 ms |
 | Background mask and CLIP (models already loaded) | under 1 s |
-| Loading the three sheet models | about 35 s |
+| Landmarks, front and side views | about 2 s, plus 1 s to load |
+| Loading the sheet models | about 36 s |
 | Shaping: 30 diffusion steps, then the surface | about 3.5 s a step; about 2 min in all |
-| Facing and color | about 5 s |
+| Facing, landmark warp and color | about 6 s |
 | A new sheet, end to end (html) | 2m45s |
 | A 360° turntable from the saved scene | about 3 s |
 

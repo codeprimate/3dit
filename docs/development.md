@@ -28,10 +28,11 @@ uv tool install --editable .       # the global `3dit`; follows source edits
 | `uv run 3dit ...` | Run the CLI from source. |
 | `bin/test` | Lint, then unit and CLI tests. |
 | `bin/test unit\|cli\|gpu\|ops\|all` | One layer, or everything (`all` leaves out `sheet`). |
-| `bin/test sheet` | Character-sheet models on MPS. The first run downloads about 6.8 GB. |
+| `bin/test sheet` | Character-sheet models on MPS. The first run downloads about 7.1 GB. |
 | `bin/test cov` | Line coverage of the unit, CLI and GPU tests, with missed lines (about 2 min). |
 | `bin/lint [--fix]` | ruff check and format check; `--fix` applies both. |
 | `bin/audit` | Security lint (ruff `S`) and dependency advisories (`pip-audit`). |
+| `bin/score-sheet [--contact] [-v] IMAGE...` | Score the sheet coloring against each panel, from the `.ply` beside each image (about 25 s each; no shape model). `--contact` also writes a before/after contact sheet; `-v` logs each landmark-warp decision. See below. |
 
 Exit codes: 0 ok, 1 failure, 2 usage error. Every command has `--help`.
 
@@ -59,9 +60,13 @@ Pure planning code needs no GPU. Only `predict.py` and `render.py` import torch,
 | `predict.py` | SHARP on MPS (a copy of SHARP's `predict_image`). |
 | `sheet.py` | Character sheets, pure: the gate, the not-background mask, components, assignment, the toes test. |
 | `segment.py` | u2net through onnxruntime: an opaque sheet's mask. rembg's preprocessing, without rembg. |
+| `landmarks.py` | YOLOX person boxes and DWPose's 133 keypoints through onnxruntime. rtmlib's pre- and post-processing in NumPy, without OpenCV or rtmlib. |
+| `warp.py` | The landmark warp: a thin-plate spline that moves the side view's face onto the front's, and the gate that skips drawn styles. |
 | `classify.py` | CLIP ViT-L/14's image encoder: full-body view or extra. Prompt embeddings live in `clip/`. |
 | `shape.py` | Character sheets: Hunyuan3D-2mv `-fast` on MPS, three views to a mesh; mesh cleanup. |
 | `surface.py` | Mesh and views to a scene: facing by silhouette, coloring, flat Gaussians, the scene camera. |
+| `score.py` | `bin/score-sheet`: recovers a sheet scene's surface, recolors it and scores each panel. |
+| `contact.py` | `bin/score-sheet --contact`: renders the saved scene and the current coloring side by side. |
 | `clip/` | CLIP's vision config and the stored prompt embeddings (`tests/fixtures/make_clip_prompts.py` writes them). |
 | `vendor/hy3dgen_shapegen/` | Hunyuan3D-2's shape pipeline, vendored with its license; see its README. |
 | `render.py` | metalsplat on MPS; linear to sRGB, NaN check, quantize. |
@@ -81,6 +86,20 @@ Pure planning code needs no GPU. Only `predict.py` and `render.py` import torch,
 
 - CLI tests call `cli.main` in-process with fakes from `tests/fakes.py`: a predictor that returns a small synthetic scene and a renderer that returns gradient frames. Real ffmpeg runs.
 - `tests/fixtures/` holds small synthetic images; `make_fixtures.py` regenerates them. Never commit personal photos or third-party art.
+
+## Scoring sheet color
+
+`bin/score-sheet sheet.png` scores a coloring change by number. It needs the sheet scene 3dit saved beside the image (`3dit sheet.png -f ply`), from any pipeline version. Each panel gets CIELAB ΔE errors (lower is better; about 2.3 is just noticeable), plus the share of points off by more than 10:
+
+- **saved**: the scene's colors as saved, against this panel: the baseline.
+- **reproduce**: the surface colored from every view, against this panel. Ghosting and misregistration raise it. Any sharper blend lowers it too, since each panel then colors more of what it sees, so read it alongside a look at the result.
+- **held out**: colored without this panel. How well the other views predict it. With three views 90° apart, most of a panel's area is filled, not seen by another view, so this mostly measures the fill.
+
+`--contact` writes `<image>-contact.png` beside each image: the saved scene (before) and the current code's coloring (after), turned in 45° steps, then both again as close-ups of the head, where a second face shows first. Numbers miss what this shows: seams and second faces sit at 45°, where no panel exists.
+
+`-v` logs the landmark warp's decision for each sheet: the landmark pairs per view, the largest shift as a share of the figure's height, and whether the gate let it through (`SHEET_WARP_MAX_SHIFT`). The switches `SHEET_WARP_JAW` and `SHEET_WARP_EAR` add those landmark pairs back for an experiment.
+
+The baseline is whatever the `.ply` holds. To compare against the committed code, save the scene with it first (`3dit sheet.png -f ply --force` on a clean checkout), then change the code and run `bin/score-sheet --contact`. `tmp/` (git-ignored) is the place for test sheets.
 
 ## Rules that must hold
 

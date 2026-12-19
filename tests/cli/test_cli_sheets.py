@@ -15,7 +15,7 @@ from threedit import scene
 def cli(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(C, "SHEET_POINTS", 4000)  # coloring speed, not quality, is tested here
     c = Cli(tmp_path, capsys)
-    for kind in ("shape", "segment", "classify"):
+    for kind in ("shape", "segment", "classify", "person", "landmarks"):
         c.models[kind].path.write_bytes(b"\0")  # present: nothing downloads
     return c
 
@@ -164,7 +164,8 @@ def test_a_batch_of_sheets_loads_each_model_once(cli):
     a, b = cli.image("a.png", "sheet_basic.png"), cli.image("b.png", "sheet_offsets.png")
     r = cli.run(a, b, "-f", "mp4", "--duration", "2")
     assert r.code == 0, r.err
-    assert sorted(cli.sheet_factory_calls) == ["classify", "segment", "shape"]
+    loaded = sorted(cli.sheet_factory_calls)
+    assert loaded == ["classify", "landmarks", "person", "segment", "shape"]
 
 
 def test_terminal_shows_the_sheet_pipeline_then_one_result_row(cli, monkeypatch):
