@@ -109,17 +109,21 @@ def score(
     points: np.ndarray, normals: np.ndarray, views: Views, saved: np.ndarray | None = None
 ) -> Scored:
     """Each panel's errors on this surface: the `saved` colors' (when given), the current
-    coloring's, and the current coloring's without the panel."""
-    from threedit import surface
+    coloring's, and the current coloring's without the panel. The coloring is the pipeline's,
+    hands and all (hand.py)."""
+    from threedit import hand, surface
 
     side, cameras = surface.register_surface(points, views)
-    full = surface.color_points(points, normals, views, side, cameras)
+    hands = hand.build(points, views, side, cameras)
+    full = surface.color_points(points, normals, views, side, cameras, hands=hands)
     panels = {"front": views.front, side: views.side, "back": views.rear}
     scores = []
     for view, rgba in panels.items():
         cam = cameras[view]
         seen = surface.project(points, normals, rgba, cam.azimuth, cam.fit, cam.warp)
-        held = surface.color_points(points, normals, views, side, cameras, without=view)
+        held = surface.color_points(
+            points, normals, views, side, cameras, without=view, hands=hands
+        )
         scores.append(
             ViewScore(
                 view,

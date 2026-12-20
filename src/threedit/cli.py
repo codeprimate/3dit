@@ -571,7 +571,7 @@ class _Run:
 
     def write_body(self, job: Job, name: str) -> None:
         """The rigged sheet this Job just built, as Pusherbot's body model."""
-        from threedit import basis, glb, surface
+        from threedit import basis, glb, hand, surface
 
         made = self.made
         if made is None:  # sheet_or_photo builds a sheet or fails for -f glb
@@ -582,7 +582,11 @@ class _Run:
         placed = made.placed
 
         def paint(points: np.ndarray, normals: np.ndarray) -> np.ndarray:
-            colors = surface.color_points(points, normals, made.views, made.side, made.cameras)
+            # The texels are their own points, so the hands are read for them, not the surface's.
+            hands = hand.build(points, made.views, made.side, made.cameras)
+            colors = surface.color_points(
+                points, normals, made.views, made.side, made.cameras, hands=hands
+            )
             return surface.linear_to_srgb(colors)
 
         self.rep.step(name, "painting texture")

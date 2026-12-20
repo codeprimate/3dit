@@ -220,8 +220,13 @@ SHEET_KIND_COMMENT = "threedit-scene-kind"
 SHEET_LANDMARK_MIN_SCORE = 0.3  # a landmark the model scores lower is not used
 SHEET_WARP_EAR = False  # ear pairs: on the test sheets they dragged hair over the ear
 SHEET_WARP_JAW = False  # jaw pairs: they dragged a wedge of hair down the back of the head
+SHEET_WARP_HANDS = True  # hand pairs: DWPose's 21 hand keypoints a side, against the trousers
 # A larger shift means a drawn style, left unwarped. Test sheets: photoreal 1.3-2%, anime 3.5%+.
 SHEET_WARP_MAX_SHIFT = 0.0275
+# A hand needs a shift a face's limit refuses (Vance: 6% against 2.75%), because a shape model
+# hangs its hands a few cm from where a sheet draws them. Warping a compact hand that far is
+# harmless: the anchors hold the arm and the body, and the fingers hold no fine detail.
+SHEET_WARP_SHIFT_LIMITS = {"hand": 0.08}  # by landmark group, else SHEET_WARP_MAX_SHIFT
 SHEET_WARP_LIMIT = 0.05  # the most any lookup moves
 SHEET_WARP_REACH_PX = 2.0  # a landmark's surface point lies within this of its pixel
 SHEET_WARP_DEPTH_TOLERANCE = 0.01  # of the height: what still counts as seen, not hidden
@@ -229,7 +234,18 @@ SHEET_WARP_OUTLINE_POINTS = 40  # zero-shift anchors along the panel's outline
 SHEET_WARP_ANCHOR_CLEARANCE = 0.02  # outline anchors keep this clear of a moving landmark
 SHEET_WARP_BODY_GRID = 0.05  # zero-shift anchors this far apart, from the shoulders down
 SHEET_WARP_SMOOTHING = 1.0  # the thin-plate spline's smoothing
-SHEET_PIPELINE_VERSION = 7
+# The drawn hand (hand.py). The side panel's hand paints the hip and the trousers paint the
+# hand whenever the mesh's hand lands a few cm from the drawn one, which row_warp cannot see:
+# it lines up each row's outline, and a hand against the hip is inside the outline. Fractions
+# are of the figure's height in the panel.
+SHEET_HAND_SKIN_OVER_BLUE = 25  # 0-255: a drawn hand is at least this much redder than blue
+SHEET_HAND_SKIN_MIN_RED = 110  # 0-255: and lighter than this, or it is a dark garment
+SHEET_HAND_HULL_DILATE = 0.024  # the keypoints' hull grows this far: the whole hand, no more
+# The front panel sees one side of a hand; the hand's far side is reached by growing its
+# points this far. Measured on Vance: 99.9% of the hand lies within 4 cm of them, and the
+# nearest hip point is 8.9 cm away.
+SHEET_HAND_POINT_REACH = 0.022
+SHEET_PIPELINE_VERSION = 8
 SCORE_WRONG_DELTA_E = 10.0  # bin/score-sheet: a point this far off the panel is plainly wrong
 # bin/score-sheet --contact (contact.py)
 CONTACT_ANGLES = 8  # views around the figure, from the front

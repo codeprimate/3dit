@@ -1,8 +1,14 @@
-"""The landmark warp: move the side panel's face onto the front panel's.
+"""The landmark warp: move the side panel's face and hands onto the front panel's.
 
 A sheet's side view rarely puts the eye, brow and mouth where its front view does: on a
 photoreal sheet the side panel's eye lands about 4.5 cm (on a 1.8 m figure) behind and
 beside the front panel's eye, so at 45°, where the two blend, the figure shows two faces.
+The hands disagree far more, in the other direction: a shape model hangs them a few cm from
+where a sheet draws them, and `surface.row_warp` lines up each row's *outline* only, so a hand
+against the hip keeps its error. On Vance's sheet the side panel draws its hand 6% of the
+figure's height from where the mesh's hand lands, which painted the hip with skin and the hand
+with trouser. DWPose marks 21 keypoints a hand, so each hand keypoint becomes its own pair and
+the spline holds flat over the whole hand.
 
 Landmarks name the same feature in both panels. Each front-panel landmark goes to the
 mesh point it lands on, and that point to a pixel of the side panel: where the side panel
@@ -12,8 +18,9 @@ the front's. Zero-shift anchors along the panel's outline, at the nose tip (whic
 outline fit already pins) and over the body below the shoulders keep everything else in
 place. The hidden side uses the side panel mirrored, and gets its own spline the same way.
 
-Drawn styles that exaggerate a profile (anime) need shifts too large to warp cleanly; a
-sheet whose largest shift passes SHEET_WARP_MAX_SHIFT is left unwarped.
+Drawn styles that exaggerate a profile (anime) need shifts too large to warp cleanly: a group
+whose largest shift passes its limit (SHEET_WARP_MAX_SHIFT, or SHEET_WARP_SHIFT_LIMITS for a
+hand) is dropped, and the rest of the panel's groups still warp.
 """
 
 from __future__ import annotations
@@ -42,6 +49,9 @@ EAR = ("ear", (4,), (3,))  # (label, subject-right keypoints, subject-left keypo
 JAW = tuple(
     (f"jaw {i}", (FACE + i,), (FACE + 16 - i,)) for i in (2, 4, 6)
 )  # subject-right jaw, mirrored on the left
+# Each hand keypoint on its own: 21 pairs a hand hold the spline flat over the whole hand, where
+# one pair at its centre leaves the fingers, the palm and the wrist where they were.
+HAND = tuple(("hand", (112 + i,), (91 + i,)) for i in range(21))
 PAIRS = (
     ("eye", tuple(FACE + i for i in range(36, 42)), tuple(FACE + i for i in range(42, 48))),
     ("eye outer", (FACE + 36,), (FACE + 45,)),
@@ -54,7 +64,17 @@ PAIRS = (
 
 def pairs() -> tuple:
     """The landmark groups used, by the switches in constants."""
-    return PAIRS + (JAW if C.SHEET_WARP_JAW else ()) + ((EAR,) if C.SHEET_WARP_EAR else ())
+    return (
+        PAIRS
+        + (JAW if C.SHEET_WARP_JAW else ())
+        + ((EAR,) if C.SHEET_WARP_EAR else ())
+        + (HAND if C.SHEET_WARP_HANDS else ())
+    )
+
+
+def _limit(label: str) -> float:
+    """How far this group's landmarks may move, as a share of the figure's height."""
+    return C.SHEET_WARP_SHIFT_LIMITS.get(label, C.SHEET_WARP_MAX_SHIFT)
 
 
 @dataclass(frozen=True)
@@ -130,9 +150,14 @@ class _View:
 def build(
     front: _View, panel: _View, front_marks: Landmarks, marks: Landmarks, alpha: np.ndarray
 ) -> Built | None:
-    """The spline for one panel, or None when no landmark pair is usable."""
+    """The spline for one panel, or None when no landmark pair is usable or every group's
+    shift is past its limit."""
     from scipy.interpolate import RBFInterpolator
 
+    ys = np.nonzero((alpha > C.SHEET_ALPHA_CUTOFF).any(axis=1))[0]
+    if len(ys) < 2:
+        return None
+    height = float(ys.max() - ys.min())
     src, dst, used = [], [], []
     for label, right, left in pairs():
         centers = (_center(front_marks, right), _center(front_marks, left))
@@ -157,10 +182,24 @@ def build(
     if not src:
         return None
     src, dst = np.array(src), np.array(dst)
+    # Each group is kept or dropped on its own shift: a drawn style that exaggerates a profile
+    # leaves the face unwarped, and its hands, which no style exaggerates, still warp.
+    keep = np.ones(len(used), bool)
+    for label in dict.fromkeys(used):
+        own = np.array([u == label for u in used])
+        moved = float(np.linalg.norm(dst[own], axis=1).max())
+        if not within_limit(label, moved / height):
+            keep &= ~own
+            log.debug(
+                "landmark warp: %s pairs dropped, a %.2f%% shift is past their %.2f%% limit",
+                label, 100 * moved / height, 100 * _limit(label),
+            )  # fmt: skip
+    src, dst = src[keep], dst[keep]
+    used = [u for u, k in zip(used, keep, strict=True) if k]
+    if not len(src):
+        return None
 
-    ys = np.nonzero((alpha > C.SHEET_ALPHA_CUTOFF).any(axis=1))[0]
     xs = np.nonzero((alpha > C.SHEET_ALPHA_CUTOFF).any(axis=0))[0]
-    height = float(ys.max() - ys.min())
     anchors = [marks.points[NOSE_TIP]]
     reach = np.linalg.norm(dst, axis=1)
     keep_off = C.SHEET_WARP_ANCHOR_CLEARANCE * height
@@ -180,14 +219,15 @@ def build(
         smoothing=C.SHEET_WARP_SMOOTHING,
     )
     limit = C.SHEET_WARP_LIMIT * height
-    return Built(LookupWarp(spline, limit), used, float(reach.max()), height)
+    return Built(LookupWarp(spline, limit), used, float(np.linalg.norm(dst, axis=1).max()), height)
 
 
-def within_limit(share: float) -> bool:
-    """Whether a sheet whose largest landmark shift is `share` of the figure's height gets
-    the warp. Photoreal test sheets need 1.3-2%; anime sheets, which exaggerate a profile,
-    need 3.5% and more, and warping them that far tears hair and faces."""
-    return share <= C.SHEET_WARP_MAX_SHIFT
+def within_limit(label: str, share: float) -> bool:
+    """Whether a group whose largest shift is `share` of the figure's height gets the warp.
+    A face: photoreal test sheets need 1.3-2%; anime sheets, which exaggerate a profile, need
+    3.5% and more, and warping one that far tears hair and faces. A hand gets more room
+    (SHEET_WARP_SHIFT_LIMITS): no drawn style exaggerates a hand."""
+    return share <= _limit(label)
 
 
 def _mirrored(marks: Landmarks, width: int) -> Landmarks:
@@ -202,8 +242,7 @@ def attach(
     points: np.ndarray, views: Views, side: SideLabel, cameras: dict[str, Registration]
 ) -> dict[str, Registration]:
     """`cameras` with the side panel's and its mirror's lookup warps, when both panels have
-    landmarks and the largest shift stays within SHEET_WARP_MAX_SHIFT of the figure's
-    height. Otherwise `cameras` as they are."""
+    landmarks and some group's shift stays within its limit. Otherwise `cameras` as they are."""
     from threedit.surface import OPPOSITE
 
     if views.front_marks is None or views.side_marks is None:
@@ -221,19 +260,13 @@ def attach(
         b = build(front, _View(points, cameras[view]), views.front_marks, marks, alpha)
         if b is not None:
             built[view] = b
+            groups = dict.fromkeys(b.used)  # 21 hand pairs share one label
             log.debug(
                 "landmark warp: %s panel, %d pairs (%s), largest shift %.0f px (%.1f%% of height)",
-                view, len(b.used), ", ".join(b.used), b.max_shift, 100 * b.max_shift / b.height,
+                view, len(b.used), ", ".join(groups), b.max_shift, 100 * b.max_shift / b.height,
             )  # fmt: skip
     if not built:
         log.debug("landmark warp: no usable pairs")
-        return cameras
-    share = max(b.max_shift / b.height for b in built.values())
-    if not within_limit(share):
-        log.debug(
-            "landmark warp: skipped, a %.2f%% shift is past the %.2f%% limit (drawn styles)",
-            100 * share, 100 * C.SHEET_WARP_MAX_SHIFT,
-        )  # fmt: skip
         return cameras
     log.debug("landmark warp: applied")
     warped = {v: dataclasses.replace(cameras[v], lookup=b.warp) for v, b in built.items()}

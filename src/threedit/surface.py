@@ -14,12 +14,14 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from threedit import constants as C
+from threedit import hand
 from threedit.contracts import SideLabel, Views
 
 if TYPE_CHECKING:
     import trimesh
 
     from threedit.contracts import Scene
+    from threedit.hand import Hands
     from threedit.warp import LookupWarp
 
 AZIMUTH = {"front": 0.0, "left": 90.0, "back": 180.0, "right": 270.0}
@@ -303,11 +305,16 @@ def project(
     f: Fit | None,
     warp: RowWarp | None = None,
     lookup: LookupWarp | None = None,
+    avoid: np.ndarray | None = None,
+    exempt: np.ndarray | None = None,
 ) -> Projection:
     """Look up each point in a panel (uint8 RGBA) from a camera at `azimuth`, through the 2D
     fit `f` (else a bounding-box fit). Hidden points, points outside the eroded mask and
     points turned away get no weight; trust fades in from the mask's edge. A `lookup` moves
-    where each point reads the panel; which points are hidden stays the surface's own."""
+    where each point reads the panel; which points are hidden stays the surface's own.
+
+    `avoid` is a panel-shaped mask (hand.py: the hand a sheet draws) that only the points
+    `exempt` may read: any other point that reads it gets no weight from this panel at all."""
     from scipy import ndimage
 
     img = rgba.astype(np.float32) / 255
@@ -342,6 +349,8 @@ def project(
     facing = np.clip(normals @ (R.T @ np.array([0, 0, 1.0])), 0, None)
     ok = visible & core[vc, uc] & (facing > 0.05)
     weight = facing**C.SHEET_FACING_POWER * inner[vc, uc] * ok
+    if avoid is not None:
+        weight = np.where(avoid[vc, uc] & ~(exempt if exempt is not None else False), 0.0, weight)
     return Projection(srgb_to_linear(img[vc, uc, :3].astype(np.float64)), weight)
 
 
@@ -352,13 +361,17 @@ def color_points(
     side: SideLabel,
     cameras: dict[str, Registration] | None = None,
     without: str | None = None,
+    hands: Hands | None = None,
 ) -> np.ndarray:
     """Linear RGB per point: a facing²-weighted blend of the views that see it, each
     through its registered 2D fit (else a bounding-box fit). The mirrored side view only
     fills what no real view reaches: blended in, its misplaced face lands in the hair.
 
     `without` leaves one view out ("front", "back" or the seen side, which takes its
-    mirror with it), so the score can ask how well the rest predict it."""
+    mirror with it), so the score can ask how well the rest predict it. `hands` is
+    hand.py's drawn hands: a point that is not a hand may not read one."""
+    if hands is not None and len(hands.points) != len(points):
+        raise ValueError(f"hands read {len(hands.points)} points, not {len(points)}")
     acc = np.zeros((len(points), 3))
     wsum = np.zeros(len(points))
     mirror = None
@@ -367,12 +380,22 @@ def color_points(
         if source == without:
             continue
         camera = cameras.get(view) if cameras else None
+        drawn = hands.regions.get(view) if hands else None
+        exempt = hands.points if hands else None
         if camera:
             proj = project(
-                points, normals, rgba, camera.azimuth, camera.fit, camera.warp, camera.lookup
+                points,
+                normals,
+                rgba,
+                camera.azimuth,
+                camera.fit,
+                camera.warp,
+                camera.lookup,
+                drawn,
+                exempt,
             )
         else:
-            proj = project(points, normals, rgba, AZIMUTH[view], None)
+            proj = project(points, normals, rgba, AZIMUTH[view], None, None, None, drawn, exempt)
         if trust < 1.0:
             mirror = proj  # the unseen side: only where no real view reaches
             continue
@@ -536,7 +559,8 @@ def build(mesh: trimesh.Trimesh, views: Views) -> tuple[Placed, SideLabel, dict[
     registered camera (color_points with them colors any other point of the surface)."""
     points, normals, spacing = sample(mesh, C.SHEET_POINTS)
     side, cameras = register_surface(points, views)
-    colors = color_points(points, normals, views, side, cameras)
+    hands = hand.build(points, views, side, cameras)
+    colors = color_points(points, normals, views, side, cameras, hands=hands)
     return place(points, normals, colors, spacing), side, cameras
 
 

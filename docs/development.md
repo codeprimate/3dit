@@ -61,7 +61,8 @@ Pure planning code needs no GPU. Only `predict.py` and `render.py` import torch,
 | `sheet.py` | Character sheets, pure: the gate, the not-background mask, components, assignment, the toes test. |
 | `segment.py` | u2net through onnxruntime: an opaque sheet's mask. rembg's preprocessing, without rembg. |
 | `landmarks.py` | YOLOX person boxes and DWPose's 133 keypoints through onnxruntime. rtmlib's pre- and post-processing in NumPy, without OpenCV or rtmlib. |
-| `warp.py` | The landmark warp: a thin-plate spline that moves the side view's face onto the front's, and the gate that skips drawn styles. |
+| `warp.py` | The landmark warp: a thin-plate spline that moves the side view's face and hands onto the front's, with each landmark group gated on its own largest shift. |
+| `hand.py` | The hand a sheet draws: each panel's region (skin tone inside a dilation of its DWPose hand keypoints' hull) and the surface points that are a hand. `surface.color_points` refuses that region to every other point, so the side panel's drawn hand can no longer paint the hip, nor the trousers the hand. |
 | `upscale.py` | RealESRGAN_x4plus through easyupscaler's `SpandrelBackend` (extra architectures off; they need `torch.jit.script`): the views upscaled 4x for coloring only, alpha by Lanczos, landmarks scaled. |
 | `classify.py` | CLIP ViT-L/14's image encoder: full-body view or extra. Prompt embeddings live in `clip/`. |
 | `basis.py` | `basisu` (Homebrew `basis_universal`): the body texture to KTX2, through a private temporary folder. |
@@ -103,7 +104,9 @@ Pure planning code needs no GPU. Only `predict.py` and `render.py` import torch,
 
 `--contact` writes `<image>-contact.png` beside each image: the saved scene (before) and the current code's coloring (after), turned in 45° steps, then both again as close-ups of the head, where a second face shows first. Numbers miss what this shows: seams and second faces sit at 45°, where no panel exists.
 
-`-v` logs the landmark warp's decision for each sheet: the landmark pairs per view, the largest shift as a share of the figure's height, and whether the gate let it through (`SHEET_WARP_MAX_SHIFT`). The switches `SHEET_WARP_JAW` and `SHEET_WARP_EAR` add those landmark pairs back for an experiment.
+The coloring applies the drawn-hand rule (`hand.py`), so a panel that draws its hand over the hip scores a little worse there than it did before that rule: 3dit deliberately no longer copies that hand onto the hip. Read the hand's panel, not the mean, and check the hand itself.
+
+`-v` logs the landmark warp's decision for each sheet: the landmark pairs per view, the largest shift as a share of the figure's height, and each group the gate dropped (`SHEET_WARP_MAX_SHIFT`, and `SHEET_WARP_SHIFT_LIMITS` for a hand). It also logs the drawn hand: the panels it was found in and the share of surface points that are one. The switches `SHEET_WARP_JAW`, `SHEET_WARP_EAR` and `SHEET_WARP_HANDS` add or drop those landmark pairs for an experiment.
 
 The baseline is whatever the `.ply` holds. To compare against the committed code, save the scene with it first (`3dit sheet.png -f ply --force` on a clean checkout), then change the code and run `bin/score-sheet --contact`. `tmp/` (git-ignored) is the place for test sheets.
 
