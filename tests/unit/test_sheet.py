@@ -48,6 +48,29 @@ def test_gate_needs_three_figures_not_just_a_plain_frame():
     assert not sheet.looks_like_sheet(pixels)
 
 
+def _frame_with_three_bodies() -> np.ndarray:
+    """A plain frame holding three body shapes, none of them reaching its edge."""
+    pixels = np.full((400, 300, 3), 255, np.uint8)
+    for x0 in (40, 120, 200):
+        pixels[100:300, x0 : x0 + 40] = (60, 90, 150)
+    return pixels
+
+
+def test_gate_allows_a_panel_that_bleeds_off_the_frame_edge():
+    """Guards a sheet whose extra panel the frame crops reading as a photo."""
+    pixels = _frame_with_three_bodies()
+    pixels[150:350, 290:300] = (30, 40, 60)  # a face close-up, cut off by the frame
+    assert sheet.looks_like_sheet(pixels)
+
+
+def test_gate_rejects_a_frame_that_is_mostly_content():
+    """Guards the plain-frame bar dropping so low that a busy frame reads as a sheet."""
+    pixels = _frame_with_three_bodies()
+    pixels[:, :12] = (30, 40, 60)  # figures running down both side edges
+    pixels[:, 288:] = (30, 40, 60)
+    assert not sheet.looks_like_sheet(pixels)
+
+
 @pytest.mark.parametrize(("name", "n"), [("sheet_basic.png", 3), ("sheet_extras.png", 5)])
 def test_components_left_to_right(name, n):
     pixels, alpha = _alpha(name)

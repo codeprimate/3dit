@@ -154,7 +154,9 @@ SHAPE_MIN_PART_SHARE = 0.01  # loose mesh pieces smaller than this share of the 
 # Character-sheet recognition (sheet.py). Fractions are of the image unless noted.
 SHEET_GATE_MAX_SIDE = 512  # the gate works on a copy this size
 SHEET_BORDER_FRACTION = 0.02  # the frame checked for a plain background
-SHEET_BORDER_PLAIN_SHARE = 0.9  # of the frame within SHEET_FOREGROUND_DIFF of its median color
+# The frame is plain when this much of it lies within SHEET_FOREGROUND_DIFF of its median color.
+# A panel the frame crops (a face close-up) may cover the rest of the border; sheets measure 0.84+.
+SHEET_BORDER_PLAIN_SHARE = 0.7
 SHEET_FOREGROUND_DIFF = 40  # how far from the background color a pixel must be
 SHEET_MIN_FIGURES = 3  # front, side, rear
 SHEET_JOIN_FRACTION = 0.01  # of the short side: gaps this small join pieces (a cape, a held prop)

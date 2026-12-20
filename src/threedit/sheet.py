@@ -108,7 +108,11 @@ def _count_figures(mask: np.ndarray) -> int:
 
 
 def _background_color(pixels: np.ndarray) -> np.ndarray | None:
-    """The median color of the frame, or None when the frame is not plain."""
+    """The median color of the frame, or None when the frame is not plain.
+
+    Content that reaches the frame (a panel the image crops) covers part of the border, which
+    the median survives and SHEET_BORDER_PLAIN_SHARE tolerates.
+    """
     border = _border(pixels).astype(np.int16)
     background = np.median(border, axis=0)
     plain = (np.abs(border - background).max(axis=1) <= C.SHEET_FOREGROUND_DIFF).mean()
