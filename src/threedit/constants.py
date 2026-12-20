@@ -256,8 +256,9 @@ RIG_HAND_SNAP = 0.03  # h
 RIG_HEAD_END_MIN = 0.05  # h: head_end at least this far above the ears
 RIG_MAX_ERR = 0.02  # h: a gated keypoint's median reprojection error
 # Hips sit under clothing, and detectors place them loosely: the worst keypoint on most test
-# sheets (1.2-2.0% h). Scattered detections miss by many times this.
-RIG_MAX_ERR_HIPS = 0.03  # h
+# sheets (1.2-2.0% h). On a heavy figure in a long jacket they drift with the view angle
+# (3.9% h on a correct rig). Scattered detections miss by many times this.
+RIG_MAX_ERR_HIPS = 0.045  # h
 RIG_MIN_VIEWS = 4  # views each limb keypoint must be used in
 RIG_SYMMETRY = 0.2  # left and right bone lengths may differ by this share
 RIG_SOLVE_FACES = 60_000  # bone weights are solved on a copy simplified to this many faces
