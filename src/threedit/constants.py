@@ -277,6 +277,10 @@ RIG_MAX_ERR = 0.02  # h: a gated keypoint's median reprojection error
 # sheets (1.2-2.0% h). On a heavy figure in a long jacket they drift with the view angle
 # (3.9% h on a correct rig). Scattered detections miss by many times this.
 RIG_MAX_ERR_HIPS = 0.045  # h
+# A sleeve hides the elbow and a mitten the wrist, the way clothing hides a hip: on a heavy
+# figure in a loose coat both drift to 3.2% h on a correct, level and symmetric rig, while
+# the shoulder, knee, ankle and neck keep to 1.2-1.9%.
+RIG_MAX_ERR_ARMS = 0.04  # h: elbows and wrists
 RIG_MIN_VIEWS = 4  # views each limb keypoint must be used in
 RIG_SYMMETRY = 0.2  # left and right bone lengths may differ by this share
 RIG_SOLVE_FACES = 60_000  # bone weights are solved on a copy simplified to this many faces

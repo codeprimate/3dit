@@ -191,6 +191,22 @@ def test_hips_get_a_looser_error_limit_than_limbs(figure):
     assert (rig.gate(figure, joints, err, n) or "").startswith("r_knee: reprojection error")
 
 
+def test_arms_get_a_looser_error_limit_than_a_shoulder(figure):
+    """Guards a correct rig failing on an elbow or wrist, which a sleeve and a mitten hide."""
+    joints = rig.build(figure, TRUE)
+    px = C.RIG_RENDER_H * C.RIG_FIGURE_SHARE
+    between = (C.RIG_MAX_ERR + C.RIG_MAX_ERR_ARMS) / 2 * px  # past a shoulder's, within an arm's
+    err, n = np.full(26, 2.0), np.full(26, 12)
+    err[rig.KEY["l_elbow"]] = between
+    assert rig.gate(figure, joints, err, n) is None
+    err[rig.KEY["l_elbow"]] = 1.2 * C.RIG_MAX_ERR_ARMS * px
+    assert (rig.gate(figure, joints, err, n) or "").startswith("l_elbow: reprojection error")
+    err[rig.KEY["l_elbow"]], err[rig.KEY["r_wrist"]] = 2.0, between
+    assert rig.gate(figure, joints, err, n) is None  # a wrist sits under the mittens too
+    err[rig.KEY["r_wrist"]], err[rig.KEY["r_shoulder"]] = 2.0, between
+    assert (rig.gate(figure, joints, err, n) or "").startswith("r_shoulder: reprojection error")
+
+
 def _fake_detector(mesh, keypoints):
     """Projects fixed keypoints through the same cameras, in the order skeleton() asks."""
     cams, calls = rig.views(mesh), []

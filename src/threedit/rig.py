@@ -50,6 +50,13 @@ LIMB_KEYS = tuple(
     f"{s}_{k}" for s in ("l", "r") for k in ("shoulder", "elbow", "wrist", "hip", "knee", "ankle")
 )
 GATED_KEYS = (*LIMB_KEYS, "neck")
+# A loose limit for the joints a drawing hides under cloth, keyed by the joint's last word.
+# Every other gated joint sits at a silhouette the detector sees, and keeps C.RIG_MAX_ERR.
+ERROR_LIMITS = {
+    "hip": C.RIG_MAX_ERR_HIPS,
+    "elbow": C.RIG_MAX_ERR_ARMS,
+    "wrist": C.RIG_MAX_ERR_ARMS,
+}
 BONE_PAIRS = (("shoulder", "elbow"), ("elbow", "wrist"), ("hip", "knee"), ("knee", "ankle"))
 
 
@@ -289,9 +296,7 @@ def build(mesh: trimesh.Trimesh, X: np.ndarray) -> np.ndarray:
 def gate(mesh: trimesh.Trimesh, joints: np.ndarray, err: np.ndarray, n: np.ndarray) -> str | None:
     """Why this skeleton should not ship, or None when it passes every check."""
     px = C.RIG_RENDER_H * C.RIG_FIGURE_SHARE
-    limits = {
-        k: (C.RIG_MAX_ERR_HIPS if k.endswith("_hip") else C.RIG_MAX_ERR) * px for k in GATED_KEYS
-    }
+    limits = {k: ERROR_LIMITS.get(k.split("_")[-1], C.RIG_MAX_ERR) * px for k in GATED_KEYS}
     for name in GATED_KEYS:
         e = err[KEY[name]]
         if not np.isfinite(e) or e > limits[name]:
