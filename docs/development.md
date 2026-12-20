@@ -118,6 +118,10 @@ The baseline is whatever the `.ply` holds. To compare against the committed code
 - **Model cache is ours alone.** `models clear` removes only files directly in `$XDG_CACHE_HOME/3dit/models`, follows no link, and needs `--yes`.
 - **Fast paths stay light.** `--help`, usage errors, `models` and `doctor` never import torch.
 
+## Releases
+
+One file per version in `docs/changelog/`, named for the version (`docs/changelog/0.1.1.md`). Keep a Changelog sections, and only the ones with content, in this order: `Added`, `Changed`, `Fixed`, `Removed`. State what changed for the user, with the tunable and its old value when a number moved. A release bumps `__version__` in `src/threedit/__init__.py` and the assertion in `tests/ops/test_setup.py::test_uv_tool_install_runs_anywhere` in the same change, then tags `v<version>`.
+
 ## Audit
 
 `bin/audit` runs ruff's `S` rules, then `pip-audit` on the locked PyPI dependencies. Git-pinned sharp and metalsplat are skipped; pip-audit cannot audit them. To accept an advisory, add `--ignore-vuln <id>` in `bin/audit` with a comment saying why.
