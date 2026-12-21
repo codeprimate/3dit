@@ -48,8 +48,6 @@ CHUNK_JSON, CHUNK_BIN = 0x4E4F534A, 0x004E4942
 COMPONENT_BYTES = {UBYTE: 1, USHORT: 2, UINT: 4, FLOAT: 4}
 TYPE_COUNT = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 U16_MAX = 65_535  # the largest index a uint16 element holds
-UNORM16_MAX = 65_535.0  # glTF's unorm16 scale
-UNORM8_MAX = 255.0  # glTF's unorm8 scale; a weight row must sum to exactly this
 
 
 @dataclass(frozen=True)
@@ -291,22 +289,6 @@ def _indices(faces: np.ndarray) -> tuple[np.ndarray, int]:
     return faces.astype(np.uint32), UINT
 
 
-def _unorm16(values: np.ndarray) -> np.ndarray:
-    """`values` (0..1) as unorm16: 1/65535 of the range, a 1024 px atlas's 64th of a texel."""
-    return np.rint(np.clip(values, 0.0, 1.0) * UNORM16_MAX).astype(np.uint16)
-
-
-def _unorm8(weights: np.ndarray) -> np.ndarray:
-    """Bone weights as unorm8 whose components sum to exactly 255, as glTF requires.
-
-    Rounding each of the four leaves the row a little off; the largest component carries the
-    difference, and only by the rounding error of the other three, so it stays in range.
-    """
-    q = np.rint(weights * UNORM8_MAX).astype(np.int32)
-    q[np.arange(len(q)), q.argmax(axis=1)] += int(UNORM8_MAX) - q.sum(axis=1)
-    return q.astype(np.uint8)
-
-
 class _Buffer:
     """The binary chunk: views appended 4-byte aligned, accessors described alongside."""
 
@@ -333,7 +315,6 @@ class _Buffer:
         component: int,
         target: int | None = None,
         bounds: bool = False,
-        normalized: bool = False,
     ) -> int:
         acc = {
             "bufferView": self.view(
@@ -343,42 +324,32 @@ class _Buffer:
             "count": len(a),
             "type": kind,
         }
-        if normalized:
-            # Without this the integers read as themselves: weights sum to 255, not 1.
-            acc["normalized"] = True
         if bounds:
             acc["min"], acc["max"] = a.min(axis=0).tolist(), a.max(axis=0).tolist()
         self.accessors.append(acc)
         return len(self.accessors) - 1
 
 
-def pack(body: Body, ktx2: bytes | None = None, quantize: bool = False) -> bytes:
+def pack(body: Body, ktx2: bytes | None = None) -> bytes:
     """The GLB: one skinned mesh, one skin of the 22 joints (nodes 0-21, rotation-free),
     one textured material, everything in the binary chunk.
 
-    Indices are uint16 while every vertex fits. `quantize` (--optimize) stores the UVs as
-    unorm16 and the weights as unorm8, 4 bytes each per vertex instead of 8 and 16: both are
-    core glTF, both already in 0..1, so neither needs a dequantization transform and no
-    extension is required. Positions stay float32: a skinned mesh takes its dequantization
-    transform in the inverse bind matrices, and an integer POSITION leaves the loader a
-    min/max in the integer's own range to build its bounding box from.
+    Indices are uint16 while every vertex fits. Every vertex attribute is float32: the only
+    integer ones, the joint indices, are meant to be read as integers. Packed attributes are
+    smaller but some viewers misread them — macOS Preview explodes a skinned mesh whose
+    weights are normalized uint8, which --optimize used to ship — so the bytes go instead
+    into the mesh's own budget, where a viewer cannot misread them.
 
     The texture is a JPEG. With `ktx2` (the same texture, Basis Universal) it also carries
     that through KHR_texture_basisu, used but not required: a loader that reads KTX2 takes
     it, and any other glTF viewer falls back to the JPEG."""
     buf = _Buffer()
-    uv, uv_component = (_unorm16(body.uv), USHORT) if quantize else (body.uv, FLOAT)
-    weights, weight_component = (
-        (_unorm8(body.weights), UBYTE) if quantize else (body.weights, FLOAT)
-    )
     attributes = {
         "POSITION": buf.accessor(body.vertices, "VEC3", FLOAT, ARRAY_BUFFER, bounds=True),
         "NORMAL": buf.accessor(body.normals, "VEC3", FLOAT, ARRAY_BUFFER),
-        "TEXCOORD_0": buf.accessor(uv, "VEC2", uv_component, ARRAY_BUFFER, normalized=quantize),
+        "TEXCOORD_0": buf.accessor(body.uv, "VEC2", FLOAT, ARRAY_BUFFER),
         "JOINTS_0": buf.accessor(body.bones, "VEC4", UBYTE, ARRAY_BUFFER),
-        "WEIGHTS_0": buf.accessor(
-            weights, "VEC4", weight_component, ARRAY_BUFFER, normalized=quantize
-        ),
+        "WEIGHTS_0": buf.accessor(body.weights, "VEC4", FLOAT, ARRAY_BUFFER),
     }
     faces, face_component = _indices(body.faces.reshape(-1))
     indices = buf.accessor(faces, "SCALAR", face_component, ELEMENT_ARRAY_BUFFER)

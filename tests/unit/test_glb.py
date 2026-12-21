@@ -10,7 +10,7 @@ from threedit import constants as C
 from threedit import glb
 
 
-def _body(vertices, faces, weights=None):
+def _body(vertices, faces):
     """A Body over one mesh, for the packer's own tests: no rig, and a texture of nothing."""
     n = len(vertices)
     return glb.Body(
@@ -20,7 +20,7 @@ def _body(vertices, faces, weights=None):
         faces=np.asarray(faces, np.uint32),
         joints=np.zeros((len(glb.NAMES), 3), np.float32),
         bones=np.zeros((n, 4), np.uint8),
-        weights=np.asarray(np.full((n, 4), 0.25) if weights is None else weights, np.float32),
+        weights=np.full((n, 4), 0.25, np.float32),
         texture=np.zeros((4, 4, 3), np.uint8),
         radii={},
     )
@@ -116,54 +116,23 @@ def test_indices_are_uint32_past_what_uint16_can_name():
     assert doc["accessors"][_primitive(doc)["indices"]]["componentType"] == glb.UINT
 
 
-def test_quantized_uvs_and_weights_need_no_extension():
-    """Guards a quantization that demands an extension, or misaligns its elements."""
+def test_packed_attributes_ship_as_floats():
+    """Guards packing the weights or UVs again: macOS Preview explodes such a skinned body.
+
+    `--optimize` used to save 16 bytes a vertex with unorm8 weights and unorm16 UVs, which
+    Blender and three.js read and Preview read as 0..255, flinging every vertex.
+    """
     import trimesh
 
     sphere = trimesh.creation.icosphere(subdivisions=3)
-    doc, _binary = parse(glb.pack(_body(sphere.vertices, sphere.faces), quantize=True))
+    doc, binary = parse(glb.pack(_body(sphere.vertices, sphere.faces)))
     attrs = _primitive(doc)["attributes"]
-    assert doc["accessors"][attrs["TEXCOORD_0"]]["componentType"] == glb.USHORT
-    assert doc["accessors"][attrs["WEIGHTS_0"]]["componentType"] == glb.UBYTE
-    assert "extensionsRequired" not in doc and "extensionsUsed" not in doc
-    for name in ("TEXCOORD_0", "WEIGHTS_0", "JOINTS_0"):
-        view = doc["bufferViews"][doc["accessors"][attrs[name]]["bufferView"]]
-        assert view["byteStride"] == 4  # glTF: a vertex attribute's elements sit 4 bytes apart
-
-
-def test_quantized_uvs_and_weights_are_marked_normalized():
-    """Guards a loader reading unorm8 weights as 0..255, which no skin survives."""
-    import trimesh
-
-    sphere = trimesh.creation.icosphere(subdivisions=3)
-    doc, binary = parse(glb.pack(_body(sphere.vertices, sphere.faces), quantize=True))
-    attrs = _primitive(doc)["attributes"]
-    for name in ("TEXCOORD_0", "WEIGHTS_0"):
-        assert doc["accessors"][attrs[name]]["normalized"] is True
-    uv = accessor(doc, binary, attrs["TEXCOORD_0"])
-    assert uv.min() >= 0.0 and uv.max() <= 1.0
+    for name in ("POSITION", "NORMAL", "TEXCOORD_0", "WEIGHTS_0"):
+        assert doc["accessors"][attrs[name]]["componentType"] == glb.FLOAT
+        assert "normalized" not in doc["accessors"][attrs[name]]
+    assert doc["accessors"][attrs["JOINTS_0"]]["componentType"] == glb.UBYTE
     weights = accessor(doc, binary, attrs["WEIGHTS_0"])
     assert np.allclose(weights.sum(axis=1), 1.0)
-
-
-def test_quantized_weights_sum_to_exactly_one():
-    """Guards a skin that deforms: glTF requires unorm weights to sum to exactly 1.0."""
-    weights = np.array(
-        [
-            [1.0, 0, 0, 0],  # one bone alone
-            [0.25, 0.25, 0.25, 0.25],  # rounding each leaves the row a step over
-            [1 / 3, 1 / 3, 1 / 3, 0],
-            [0.998, 0.001, 0.001, 0.0],  # and a step under
-        ]
-    )
-    body = _body(np.zeros((4, 3)), np.array([[0, 1, 2], [0, 2, 3]]), weights=weights)
-    doc, binary = parse(glb.pack(body, quantize=True))
-    acc = doc["accessors"][_primitive(doc)["attributes"]["WEIGHTS_0"]]
-    view = doc["bufferViews"][acc["bufferView"]]
-    start = view["byteOffset"] + acc.get("byteOffset", 0)
-    raw = np.frombuffer(binary, np.uint8, acc["count"] * 4, start).reshape(-1, 4)
-    assert raw.sum(axis=1).tolist() == [255, 255, 255, 255]
-    assert raw[0].tolist() == [255, 0, 0, 0]
 
 
 def _radius_error(vertices):

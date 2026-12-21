@@ -101,8 +101,8 @@ Options
   --duration SEC      video loop length, 2–30 [6]
   --focal MM          35 mm-equivalent focal length [EXIF, else 50]; photos only
   --as sheet|photo    treat every image as a character sheet, or as a photo [detect]
-  --optimize[=LEVEL]  glb only: fewer, smoother triangles, a 1024 px texture and
-                      smaller attributes (low 8k, medium 12k, high 20k faces) [medium]
+  --optimize[=LEVEL]  glb only: fewer, smoother triangles and a 1024 px texture
+                      (low 8k, medium 12k, high 20k faces) [medium]
   --force             replace existing outputs
   --verbose           debug logs and tracebacks
   --version, -h, --help
@@ -640,7 +640,7 @@ class _Run:
             except basis.BasisError as err:
                 self.rep.warn(name, f"{err}; the GLB carries the JPEG texture alone")
         with atomic(job.output_path) as part:
-            part.write_bytes(glb.pack(body, ktx2, quantize=self.options.optimize is not None))
+            part.write_bytes(glb.pack(body, ktx2))
 
     def render_video(self, job: Job, name: str, the_scene: Scene, kind: SceneKind) -> None:
         """Plan the swing (a photo) or the turn (a sheet) from the scene's own camera, then

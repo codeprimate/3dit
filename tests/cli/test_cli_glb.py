@@ -62,8 +62,9 @@ def test_optimize_lowers_the_body_and_keeps_the_contract(cli, monkeypatch):
     prim = doc["meshes"][0]["primitives"][0]
     assert doc["accessors"][prim["indices"]]["count"] // 3 <= 200
     assert max(image_size(doc, binary, doc["textures"][0]["source"])) == 128
-    assert doc["accessors"][prim["attributes"]["WEIGHTS_0"]]["componentType"] == 5121
-    assert doc["accessors"][prim["attributes"]["WEIGHTS_0"]]["normalized"] is True
+    # Float weights, never packed ones: Preview reads a normalized uint8 weight as 0..255.
+    assert doc["accessors"][prim["attributes"]["WEIGHTS_0"]]["componentType"] == 5126
+    assert "normalized" not in doc["accessors"][prim["attributes"]["WEIGHTS_0"]]
 
 
 def test_glb_builds_the_sheet_again_instead_of_reusing_its_ply(cli):
