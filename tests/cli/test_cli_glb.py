@@ -3,7 +3,7 @@
 import shutil
 
 import pytest
-from body_contract import check, parse
+from body_contract import check, image_size, parse
 from fakes import Cli, FakePose
 
 from threedit import constants as C
@@ -48,6 +48,22 @@ def test_glb_with_basisu_adds_a_ktx2_texture_and_keeps_the_jpeg(cli, monkeypatch
         "extensions": {"KHR_texture_basisu": {"source": 1}},
     }
     assert doc["extensionsUsed"] == ["KHR_texture_basisu"] and "extensionsRequired" not in doc
+
+
+def test_optimize_lowers_the_body_and_keeps_the_contract(cli, monkeypatch):
+    """Guards --optimize that never reaches the mesh, or a body Pusherbot then rejects."""
+    monkeypatch.setattr(C, "BODY_OPT_TEXTURE_PX", 128)  # the real 1024 is slow, not different
+    monkeypatch.setitem(C.BODY_OPT_PRESETS, "medium", (200, 8))  # the fake figure has 524 faces
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"), "-f", "glb", "--optimize")
+    assert r.code == 0, r.err
+    data = (cli.work / "hero.glb").read_bytes()
+    assert check(data) == []
+    doc, binary = parse(data)
+    prim = doc["meshes"][0]["primitives"][0]
+    assert doc["accessors"][prim["indices"]]["count"] // 3 <= 200
+    assert max(image_size(doc, binary, doc["textures"][0]["source"])) == 128
+    assert doc["accessors"][prim["attributes"]["WEIGHTS_0"]]["componentType"] == 5121
+    assert doc["accessors"][prim["attributes"]["WEIGHTS_0"]]["normalized"] is True
 
 
 def test_glb_builds_the_sheet_again_instead_of_reusing_its_ply(cli):

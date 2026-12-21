@@ -40,11 +40,16 @@ HEAD = NAMES.index("head")
 Paint = Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray]
 
 # glTF enums
-FLOAT, UBYTE, UINT = 5126, 5121, 5125
+FLOAT, UBYTE, USHORT, UINT = 5126, 5121, 5123, 5125
 ARRAY_BUFFER, ELEMENT_ARRAY_BUFFER = 34962, 34963
 LINEAR, LINEAR_MIPMAP_LINEAR, CLAMP = 9729, 9987, 33071
 GLB_MAGIC, GLB_VERSION = 0x46546C67, 2
 CHUNK_JSON, CHUNK_BIN = 0x4E4F534A, 0x004E4942
+COMPONENT_BYTES = {UBYTE: 1, USHORT: 2, UINT: 4, FLOAT: 4}
+TYPE_COUNT = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
+U16_MAX = 65_535  # the largest index a uint16 element holds
+UNORM16_MAX = 65_535.0  # glTF's unorm16 scale
+UNORM8_MAX = 255.0  # glTF's unorm8 scale; a weight row must sum to exactly this
 
 
 @dataclass(frozen=True)
@@ -182,15 +187,57 @@ def drop_loose(faces: np.ndarray) -> np.ndarray:
     return faces[np.sort(np.concatenate([p for p in pieces if len(p) >= floor]))]
 
 
-def build(mesh: trimesh.Trimesh, joints: np.ndarray, paint: Paint) -> Body:
+def smooth(vertices: np.ndarray, faces: np.ndarray, passes: int) -> np.ndarray:
+    """Taubin smoothing: the isosurface's stair-steps, taken out of `vertices`.
+
+    Each pass averages every vertex toward its neighbors and shrinks the surface a little;
+    the negative pass, a touch larger, gives the volume back. It runs on the mesh `rig.solver`
+    has already simplified, so it also takes the decimation's own faceting out: 8 passes leave
+    56% less roughness between neighbors and move the surface a mean 1.5 mm, under a quarter
+    of the 6.5 mm a screen pixel covers where the game draws the figure.
+    """
+    from scipy import sparse
+
+    edges = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
+    edges = np.unique(edges, axis=0)
+    n = len(vertices)
+    ring = sparse.csr_matrix(
+        (
+            np.ones(len(edges) * 2),
+            (np.r_[edges[:, 0], edges[:, 1]], np.r_[edges[:, 1], edges[:, 0]]),
+        ),
+        shape=(n, n),
+    )
+    degree = np.maximum(np.asarray(ring.sum(axis=1)).ravel(), 1.0)[:, None]
+    out = np.asarray(vertices, dtype=float)
+    for _ in range(passes):
+        for gain in (C.BODY_OPT_SMOOTH_LAMBDA, C.BODY_OPT_SMOOTH_MU):
+            out = out + gain * (np.asarray(ring @ out) / degree - out)
+    return out
+
+
+def build(
+    mesh: trimesh.Trimesh,
+    joints: np.ndarray,
+    paint: Paint,
+    level: str | None = None,
+) -> Body:
     """The body from the sheet's mesh and its skeleton (mesh frame, C.RIG_JOINTS order),
-    its texture colored by `paint`."""
+    its texture colored by `paint`.
+
+    `level` is --optimize: it takes the faces, the smoothing and the atlas size from
+    C.BODY_OPT_PRESETS and C.BODY_OPT_TEXTURE_PX instead of the contract's own budget.
+    """
     import trimesh
 
     from threedit import rig, welds
 
-    simple, weigh = rig.solver(mesh, joints, C.BODY_FACES)
+    target, passes = C.BODY_OPT_PRESETS[level] if level is not None else (C.BODY_FACES, 0)
+    size = C.BODY_OPT_TEXTURE_PX if level is not None else C.BODY_TEXTURE_PX
+    simple, weigh = rig.solver(mesh, joints, target)
     verts = np.asarray(simple.vertices, dtype=float)
+    if passes:
+        verts = smooth(verts, np.asarray(simple.faces), passes)
     freed = welds.free(verts, np.asarray(simple.faces), joints, weigh)
     faces, w = drop_loose(freed.faces), freed.weights
     simple = trimesh.Trimesh(verts, faces, process=False)
@@ -198,10 +245,10 @@ def build(mesh: trimesh.Trimesh, joints: np.ndarray, paint: Paint) -> Body:
     bones[weights == 0] = 0  # glTF: an unused slot names joint 0
     radii = rig.bone_radii(verts, joints)
     head = w[:, list(rig.COLUMNS).index(HEAD)][faces].mean(axis=1) > 0.5
-    vmap, faces, uv = unwrap(verts, faces, C.BODY_TEXTURE_PX, head, C.BODY_HEAD_TEXEL_SCALE)
+    vmap, faces, uv = unwrap(verts, faces, size, head, C.BODY_HEAD_TEXEL_SCALE)
     normals = np.asarray(simple.vertex_normals)[vmap]
     normals = normals / np.linalg.norm(normals, axis=1, keepdims=True)
-    texture = bake(verts[vmap], normals, faces, uv, C.BODY_TEXTURE_PX, paint, rig.arms_of(w)[vmap])
+    texture = bake(verts[vmap], normals, faces, uv, size, paint, rig.arms_of(w)[vmap])
     scale, offset = to_meters(verts, joints)
     return Body(
         vertices=(verts[vmap] * scale + offset).astype(np.float32),
@@ -224,6 +271,42 @@ def jpeg(rgb: np.ndarray) -> bytes:
     return out.getvalue()
 
 
+def _stride(kind: str, component: int, target: int | None) -> int | None:
+    """The byteStride a vertex attribute needs, or None when it needs none.
+
+    glTF: an attribute's elements sit on 4-byte boundaries, so a buffer view whose component
+    is narrower than four bytes must state its stride. Tighter than the element size would
+    misalign them, so a tight view states its own element size.
+    """
+    size = COMPONENT_BYTES[component]
+    if target != ARRAY_BUFFER or size % 4 == 0:
+        return None
+    return size * TYPE_COUNT[kind]
+
+
+def _indices(faces: np.ndarray) -> tuple[np.ndarray, int]:
+    """(indices, component): uint16 while every vertex fits, uint32 otherwise. Half the bytes."""
+    if int(faces.max()) <= U16_MAX:
+        return faces.astype(np.uint16), USHORT
+    return faces.astype(np.uint32), UINT
+
+
+def _unorm16(values: np.ndarray) -> np.ndarray:
+    """`values` (0..1) as unorm16: 1/65535 of the range, a 1024 px atlas's 64th of a texel."""
+    return np.rint(np.clip(values, 0.0, 1.0) * UNORM16_MAX).astype(np.uint16)
+
+
+def _unorm8(weights: np.ndarray) -> np.ndarray:
+    """Bone weights as unorm8 whose components sum to exactly 255, as glTF requires.
+
+    Rounding each of the four leaves the row a little off; the largest component carries the
+    difference, and only by the rounding error of the other three, so it stays in range.
+    """
+    q = np.rint(weights * UNORM8_MAX).astype(np.int32)
+    q[np.arange(len(q)), q.argmax(axis=1)] += int(UNORM8_MAX) - q.sum(axis=1)
+    return q.astype(np.uint8)
+
+
 class _Buffer:
     """The binary chunk: views appended 4-byte aligned, accessors described alongside."""
 
@@ -232,46 +315,73 @@ class _Buffer:
         self.views: list[dict] = []
         self.accessors: list[dict] = []
 
-    def view(self, raw: bytes, target: int | None = None) -> int:
+    def view(self, raw: bytes, target: int | None = None, stride: int | None = None) -> int:
         self.data += b"\0" * (-len(self.data) % 4)
         view = {"buffer": 0, "byteOffset": len(self.data), "byteLength": len(raw)}
         if target is not None:
             view["target"] = target
+        if stride is not None:
+            view["byteStride"] = stride
         self.data += raw
         self.views.append(view)
         return len(self.views) - 1
 
     def accessor(
-        self, a: np.ndarray, kind: str, component: int, target: int | None = None, bounds=False
+        self,
+        a: np.ndarray,
+        kind: str,
+        component: int,
+        target: int | None = None,
+        bounds: bool = False,
+        normalized: bool = False,
     ) -> int:
         acc = {
-            "bufferView": self.view(np.ascontiguousarray(a).tobytes(), target),
+            "bufferView": self.view(
+                np.ascontiguousarray(a).tobytes(), target, _stride(kind, component, target)
+            ),
             "componentType": component,
             "count": len(a),
             "type": kind,
         }
+        if normalized:
+            # Without this the integers read as themselves: weights sum to 255, not 1.
+            acc["normalized"] = True
         if bounds:
             acc["min"], acc["max"] = a.min(axis=0).tolist(), a.max(axis=0).tolist()
         self.accessors.append(acc)
         return len(self.accessors) - 1
 
 
-def pack(body: Body, ktx2: bytes | None = None) -> bytes:
+def pack(body: Body, ktx2: bytes | None = None, quantize: bool = False) -> bytes:
     """The GLB: one skinned mesh, one skin of the 22 joints (nodes 0-21, rotation-free),
     one textured material, everything in the binary chunk.
+
+    Indices are uint16 while every vertex fits. `quantize` (--optimize) stores the UVs as
+    unorm16 and the weights as unorm8, 4 bytes each per vertex instead of 8 and 16: both are
+    core glTF, both already in 0..1, so neither needs a dequantization transform and no
+    extension is required. Positions stay float32: a skinned mesh takes its dequantization
+    transform in the inverse bind matrices, and an integer POSITION leaves the loader a
+    min/max in the integer's own range to build its bounding box from.
 
     The texture is a JPEG. With `ktx2` (the same texture, Basis Universal) it also carries
     that through KHR_texture_basisu, used but not required: a loader that reads KTX2 takes
     it, and any other glTF viewer falls back to the JPEG."""
     buf = _Buffer()
+    uv, uv_component = (_unorm16(body.uv), USHORT) if quantize else (body.uv, FLOAT)
+    weights, weight_component = (
+        (_unorm8(body.weights), UBYTE) if quantize else (body.weights, FLOAT)
+    )
     attributes = {
         "POSITION": buf.accessor(body.vertices, "VEC3", FLOAT, ARRAY_BUFFER, bounds=True),
         "NORMAL": buf.accessor(body.normals, "VEC3", FLOAT, ARRAY_BUFFER),
-        "TEXCOORD_0": buf.accessor(body.uv, "VEC2", FLOAT, ARRAY_BUFFER),
+        "TEXCOORD_0": buf.accessor(uv, "VEC2", uv_component, ARRAY_BUFFER, normalized=quantize),
         "JOINTS_0": buf.accessor(body.bones, "VEC4", UBYTE, ARRAY_BUFFER),
-        "WEIGHTS_0": buf.accessor(body.weights, "VEC4", FLOAT, ARRAY_BUFFER),
+        "WEIGHTS_0": buf.accessor(
+            weights, "VEC4", weight_component, ARRAY_BUFFER, normalized=quantize
+        ),
     }
-    indices = buf.accessor(body.faces.reshape(-1), "SCALAR", UINT, ELEMENT_ARRAY_BUFFER)
+    faces, face_component = _indices(body.faces.reshape(-1))
+    indices = buf.accessor(faces, "SCALAR", face_component, ELEMENT_ARRAY_BUFFER)
     inverse_bind = np.tile(np.eye(4, dtype=np.float32), (len(NAMES), 1, 1))
     inverse_bind[:, 3, :3] = -body.joints  # column-major: the translation is the 4th column
     ibm = buf.accessor(inverse_bind.reshape(len(NAMES), 16), "MAT4", FLOAT)

@@ -17,6 +17,8 @@ CONTRACT = json.loads((Path(__file__).parent / "fixtures/body-model.contract.jso
 
 _COMPONENTS = {5120: "i1", 5121: "u1", 5122: "<i2", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
 _WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
+# glTF's normalized integer scales, as Pusherbot's own reader (glb.ts) applies them.
+_NORMALIZED = {5120: 127.0, 5121: 255.0, 5122: 32767.0, 5123: 65535.0}
 
 
 def parse(data: bytes) -> tuple[dict, bytes]:
@@ -40,13 +42,19 @@ def parse(data: bytes) -> tuple[dict, bytes]:
 
 
 def accessor(doc: dict, binary: bytes, index: int) -> np.ndarray:
+    """Accessor `index` as floats, with normalized integers decoded to 0..1 or -1..1."""
     acc = doc["accessors"][index]
     view = doc["bufferViews"][acc["bufferView"]]
     dtype = np.dtype(_COMPONENTS[acc["componentType"]])
     width = _WIDTH[acc["type"]]
     start = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
     flat = np.frombuffer(binary, dtype, acc["count"] * width, start)
-    return flat.reshape(acc["count"], width)
+    values = flat.reshape(acc["count"], width)
+    if acc.get("normalized"):
+        values = values.astype(np.float64) / _NORMALIZED[acc["componentType"]]
+        if acc["componentType"] in (5120, 5122):  # signed: -128/127 is below the range
+            values = np.maximum(values, -1.0)
+    return values
 
 
 def check(data: bytes) -> list[str]:

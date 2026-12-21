@@ -26,6 +26,7 @@ type Scene = tuple[Gaussians3D, SceneMetaData]
 FocalSource = Literal["--focal", "EXIF", "default"]  # shown in the row note
 Format = Literal["html", "mp4", "webm", "ply", "glb"]
 SceneKind = Literal["photo", "sheet"]
+OptimizeLevel = Literal["low", "medium", "high"]  # --optimize: a glb body's budget
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,7 @@ class Options:
     force: bool = False
     verbose: bool = False
     as_kind: SceneKind | None = None  # --as: skip detection
+    optimize: OptimizeLevel | None = None  # --optimize: a smaller, smoother glb body
 
 
 @dataclass(frozen=True)

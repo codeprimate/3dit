@@ -365,6 +365,15 @@ BODY_KTX2_ARGS = ("-etc1s", "-quality", "90", "-effort", "4", "-mipmap", "-ktx2"
 BASISU_TIMEOUT_S = 300
 BODY_HEAD_TEXEL_SCALE = 2.0  # the head's texels per cm over the rest's: face 1.6-1.9x sharper
 BODY_ROUGHNESS = 0.9  # painted color, not a shiny surface; metallic is 0
+# --optimize: the body at a game's budget. Pusherbot draws the character a fifth of the way up
+# a 1440p frame, so a screen pixel is 6.5 mm of the figure and 12k faces are within a fifth of
+# one: the decimation error is sub-pixel and only the polygon count, the texture and the file
+# shrink. (faces, Taubin passes)
+BODY_OPT_PRESETS = {"low": (8_000, 8), "medium": (12_000, 8), "high": (20_000, 6)}
+BODY_OPT_DEFAULT = "medium"  # --optimize with no level
+BODY_OPT_TEXTURE_PX = 1024  # the atlas at that view size: 1.8x the texels it can show
+BODY_OPT_SMOOTH_LAMBDA = 0.5  # Taubin: the pass that averages each vertex toward its neighbors...
+BODY_OPT_SMOOTH_MU = -0.53  # ...and the larger negative one that gives the volume back
 # Welds (welds.py): limbs the shape model fused to the body, found in two X poses and cut.
 BODY_WELD_ARM_OUT_DEG = 120.0  # each arm from straight down: 30 degrees above level
 BODY_WELD_LEG_OUT_DEG = 25.0  # each leg from straight down
@@ -390,6 +399,7 @@ FFMPEG_STDERR_TAIL_BYTES = 4096
 
 # Image suffixes: a .ply's source image is looked up by these, and --output refuses them.
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif", ".tif", ".tiff")
+INPUT_SUFFIXES = (*IMAGE_SUFFIXES, ".ply")  # what a positional argument can name
 
 # Output formats (-f). Each input gets <stem>.ply and <stem>.<format>.
 FORMATS = ("html", "mp4", "webm", "ply", "glb")

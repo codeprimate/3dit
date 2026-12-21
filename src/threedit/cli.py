@@ -101,6 +101,8 @@ Options
   --duration SEC      video loop length, 2–30 [6]
   --focal MM          35 mm-equivalent focal length [EXIF, else 50]; photos only
   --as sheet|photo    treat every image as a character sheet, or as a photo [detect]
+  --optimize[=LEVEL]  glb only: fewer, smoother triangles, a 1024 px texture and
+                      smaller attributes (low 8k, medium 12k, high 20k faces) [medium]
   --force             replace existing outputs
   --verbose           debug logs and tracebacks
   --version, -h, --help
@@ -125,6 +127,8 @@ SHEET_MODEL_TEXT = C.SHEET_MODEL_TEXT
 NOT_A_SHEET = "found {n} full-body views; a sheet needs front, side and rear, left to right"
 GLB_NEEDS_SHEET = "-f glb needs a character sheet; this image is a photo"
 GLB_NOT_RIGGED = "not rigged ({reason}); -f glb needs a rigged sheet"
+OPTIMIZE_NEEDS_GLB = "--optimize needs -f glb; it lowers the model the game loads"
+OPTIMIZE_LEVELS = tuple(C.BODY_OPT_PRESETS)  # low, medium, high
 KTX2_MISSING = "basisu not found: JPEG texture only; brew install basis_universal for KTX2"
 
 
@@ -147,6 +151,22 @@ def _range_arg(flag: str, raw: str, bounds: tuple[float, float]) -> float:
     return value
 
 
+def _unswallowed(argv: list[str]) -> list[str]:
+    """`--optimize` takes a level only as a level word.
+
+    argparse would read the image after a bare `--optimize` as its level, so
+    `3dit -f glb --optimize sheet.png` would refuse an image it does not know as one.
+    """
+    out: list[str] = []
+    for i, arg in enumerate(argv):
+        following = argv[i + 1] if i + 1 < len(argv) else ""
+        if arg == "--optimize" and Path(following).suffix.lower() in C.INPUT_SUFFIXES:
+            out.append(f"--optimize={C.BODY_OPT_DEFAULT}")
+        else:
+            out.append(arg)
+    return out
+
+
 def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
     """Parse a run's arguments. Returns (options, None), or (None, text) for --help/--version."""
     parser = _Parser(prog="3dit", add_help=False, allow_abbrev=False)
@@ -157,11 +177,12 @@ def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
     parser.add_argument("--focal", dest="focal", default=None)
     parser.add_argument("-o", "--output", type=Path, default=None)
     parser.add_argument("--as", dest="as_kind", default=None)
+    parser.add_argument("--optimize", nargs="?", const=C.BODY_OPT_DEFAULT, default=None)
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--version", action="store_true")
     parser.add_argument("-h", "--help", action="store_true")
-    ns = parser.parse_intermixed_args(argv)
+    ns = parser.parse_intermixed_args(_unswallowed(argv))
     if ns.help:
         return None, HELP
     if ns.version:
@@ -184,6 +205,12 @@ def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
         opts["as_kind"] = ns.as_kind.lower()
         if opts["as_kind"] == "photo" and fmt == "glb":
             raise UsageError("-f glb needs a character sheet; drop --as photo")
+    if ns.optimize is not None:
+        if fmt != "glb":
+            raise UsageError(OPTIMIZE_NEEDS_GLB)
+        if ns.optimize not in C.BODY_OPT_PRESETS:
+            raise UsageError(f"--optimize must be one of {', '.join(OPTIMIZE_LEVELS)}")
+        opts["optimize"] = ns.optimize
     return Options(
         inputs=ns.images,
         output=ns.output,
@@ -601,7 +628,7 @@ class _Run:
 
         self.rep.step(name, "painting texture")
         started = time.perf_counter()
-        body = glb.build(made.mesh, joints, paint)
+        body = glb.build(made.mesh, joints, paint, self.options.optimize)
         log.debug("%s: glb body %.1f s", name, time.perf_counter() - started)
         ktx2, basisu = None, basis.find_basisu()
         if basisu is None:
@@ -613,7 +640,7 @@ class _Run:
             except basis.BasisError as err:
                 self.rep.warn(name, f"{err}; the GLB carries the JPEG texture alone")
         with atomic(job.output_path) as part:
-            part.write_bytes(glb.pack(body, ktx2))
+            part.write_bytes(glb.pack(body, ktx2, quantize=self.options.optimize is not None))
 
     def render_video(self, job: Job, name: str, the_scene: Scene, kind: SceneKind) -> None:
         """Plan the swing (a photo) or the turn (a sheet) from the scene's own camera, then
