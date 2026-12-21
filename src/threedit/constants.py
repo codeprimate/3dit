@@ -187,9 +187,23 @@ SHEET_STAGES = (
     ("rig", "rig", 10.0),
 )
 SHEET_OUTPUT_STAGES = {
-    "html": ("page", "write page", 6.0),
-    "video": ("video", "render video", 6.0),
-    "glb": ("body", "write glb", 45.0),
+    "html": (("page", "write page", 6.0),),
+    "video": (("video", "render video", 6.0),),
+    # -f glb's body: the mesh at its budget, the texture painted on it, the file packed.
+    # Measured on the Shark Guy sheet: 46 s, 19 s and 2 s without --optimize.
+    "glb": (
+        ("optimize", "optimize", 46.0),
+        ("paint", "paint texture", 19.0),
+        ("glb", "write glb", 4.0),
+    ),
+}
+# The body's three rows under --optimize, in the same order: a game's budget leaves fewer
+# faces to simplify to and a smaller atlas to paint, so it is the shorter path. High was
+# measured on the same sheet: 4.5 s and 6.8 s for the first two rows.
+SHEET_BODY_OPT_SECONDS = {
+    "low": (4.0, 6.0, 4.0),
+    "medium": (5.0, 7.0, 4.0),
+    "high": (5.0, 7.0, 4.0),
 }
 # Sheet scenes (surface.py)
 SHEET_POINTS = 600_000  # flat Gaussians on the surface

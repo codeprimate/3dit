@@ -1,5 +1,6 @@
 """-f glb through the CLI, with fake models: Pusherbot's body contract, and its refusals."""
 
+import io
 import shutil
 
 import pytest
@@ -65,6 +66,29 @@ def test_optimize_lowers_the_body_and_keeps_the_contract(cli, monkeypatch):
     # Float weights, never packed ones: Preview reads a normalized uint8 weight as 0..255.
     assert doc["accessors"][prim["attributes"]["WEIGHTS_0"]]["componentType"] == 5126
     assert "normalized" not in doc["accessors"][prim["attributes"]["WEIGHTS_0"]]
+
+
+def test_glb_plan_shows_the_body_step_by_step(cli, monkeypatch):
+    """Guards a body hidden in one plan row: the mesh, its texture and the file each show."""
+    from threedit import cli as cli_module
+    from threedit import progress
+
+    drawn: list[progress.Reporter] = []
+
+    def tty_reporter(*_args, **_kwargs):
+        rep = progress.Reporter(io.StringIO(), True, True, 0, out=io.StringIO())
+        rep.columns = lambda: 200
+        drawn.append(rep)
+        return rep
+
+    monkeypatch.setattr(cli_module, "Reporter", tty_reporter)
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"), "-f", "glb")
+    assert r.code == 0, r.err
+    block = "".join(rep.stream.getvalue() for rep in drawn)
+    for label in ("optimize", "paint texture", "write glb"):
+        assert label in block
+    assert "40k faces" in block  # the optimize row's detail: the contract's own budget
+    assert "256 px atlas" in block  # the paint row's: BODY_TEXTURE_PX, as this test sets it
 
 
 def test_glb_builds_the_sheet_again_instead_of_reusing_its_ply(cli):

@@ -219,12 +219,15 @@ def build(
     joints: np.ndarray,
     paint: Paint,
     level: str | None = None,
+    on_paint: Callable[[], None] | None = None,
 ) -> Body:
     """The body from the sheet's mesh and its skeleton (mesh frame, C.RIG_JOINTS order),
     its texture colored by `paint`.
 
     `level` is --optimize: it takes the faces, the smoothing and the atlas size from
     C.BODY_OPT_PRESETS and C.BODY_OPT_TEXTURE_PX instead of the contract's own budget.
+    `on_paint` is called once the mesh, its UVs and its normals are ready, before the first
+    texel is painted: the caller's plan marks the end of the mesh's work there.
     """
     import trimesh
 
@@ -246,6 +249,8 @@ def build(
     vmap, faces, uv = unwrap(verts, faces, size, head, C.BODY_HEAD_TEXEL_SCALE)
     normals = np.asarray(simple.vertex_normals)[vmap]
     normals = normals / np.linalg.norm(normals, axis=1, keepdims=True)
+    if on_paint is not None:
+        on_paint()
     texture = bake(verts[vmap], normals, faces, uv, size, paint, rig.arms_of(w)[vmap])
     scale, offset = to_meters(verts, joints)
     return Body(

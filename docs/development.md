@@ -47,7 +47,7 @@ Pure planning code needs no GPU. Only `predict.py` and `render.py` import torch,
 
 | Module | Responsibility |
 |---|---|
-| `cli.py` | Parse arguments, run the Job loop, map errors to exit codes; `doctor` and `models` subcommands. |
+| `cli.py` | Parse arguments, run the Job loop, map errors to exit codes; `doctor` and `models` subcommands. Each format's plan rows come from `output_stages` in `constants.py`; `-f glb`'s body is three (`optimize`, `paint texture`, `write glb`), the first timed from `SHEET_BODY_OPT_SECONDS` when `--optimize` picks the budget. |
 | `progress.py` | Rows on stderr, the live line on a terminal, the summary, paths on stdout when piped. |
 | `doctor.py` | Machine checks: macOS, Python, torch, MPS, ffmpeg and its encoders, model, cache dir. |
 | `constants.py` | Every tunable. |

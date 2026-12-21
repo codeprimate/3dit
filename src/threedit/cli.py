@@ -29,6 +29,7 @@ from threedit.contracts import (
     FocalEstimate,
     Job,
     JobError,
+    OptimizeLevel,
     Options,
     PersonDetector,
     PoseDetector,
@@ -463,11 +464,14 @@ class _Run:
             log.debug("%s: %s landmarks %s", name, panel, "found" if marks else "not found")
         return found
 
+    def output_stages(self) -> tuple[tuple[str, str, float], ...]:
+        """This run's output stages, with their typical seconds: -f glb's body is three
+        rows, the optimize row's timed for the budget the run asks for."""
+        return _output_stages(self.options.format, self.options.optimize)
+
     def sheet_stages(self) -> list[tuple[str, str, float]]:
         """The sheet pipeline's stages for this run's format, with typical seconds."""
-        fmt = self.options.format
-        out = C.SHEET_OUTPUT_STAGES.get("video" if fmt in C.VIDEO_FORMATS else fmt)
-        return [*C.SHEET_STAGES, *([out] if out else [])]
+        return [*C.SHEET_STAGES, *self.output_stages()]
 
     def sheet_for(
         self, job: Job, name: str, views: Views, extras: int, existing: object, img_sha: str
@@ -515,10 +519,9 @@ class _Run:
         key = scene.sheet_key(img_sha)
         scene.save_scene(the_scene, key, job.ply_path, kind="sheet", rig=the_rig)
         pipe.done("rigged" if the_rig is not None else "not rigged")
-        outputs = ("page", "video", "body")
-        output = next((k for k, _l, _t in self.sheet_stages() if k in outputs), None)
-        if output is not None:
-            pipe.start(output)  # the Job's result row ends the block
+        out = self.output_stages()
+        if out:
+            pipe.start(out[0][0])  # the Job's result row ends the block
         what = "sheet replaced" if existing is not None else "sheet"
         ignored = f" · {extras} extra{'s' if extras != 1 else ''} ignored" if extras else ""
         rigged = " · rigged" if the_rig is not None else ""
@@ -605,7 +608,9 @@ class _Run:
             raise RuntimeError("-f glb reached write_body without a sheet built in this Job")
         if made.rig is None:
             raise JobError(GLB_NOT_RIGGED.format(reason=made.why))
-        self.rep.step(name, "writing glb")
+        pipe = self.pipe
+        if pipe is None:  # -f glb only follows a sheet, whose plan the block belongs to
+            raise RuntimeError("-f glb reached write_body with no sheet pipeline")
         placed = made.placed
 
         joints = placed.to_mesh(made.rig.joints.astype(float))
@@ -626,10 +631,15 @@ class _Run:
             )
             return surface.linear_to_srgb(colors)
 
-        self.rep.step(name, "painting texture")
+        def on_paint() -> None:
+            pipe.done(body_budget(self.options.optimize))
+            pipe.start("paint")
+
         started = time.perf_counter()
-        body = glb.build(made.mesh, joints, paint, self.options.optimize)
+        body = glb.build(made.mesh, joints, paint, self.options.optimize, on_paint)
         log.debug("%s: glb body %.1f s", name, time.perf_counter() - started)
+        pipe.done(f"{body.texture.shape[0]} px atlas")
+        pipe.start("glb")
         ktx2, basisu = None, basis.find_basisu()
         if basisu is None:
             self.rep.warn(name, KTX2_MISSING)
@@ -672,6 +682,24 @@ class _Run:
                 enc.write(renderer.render(render_plan, k))
                 rep.progress(name, "rendering", k + 1, n)
             rep.step(name, "finishing video")
+
+
+def _output_stages(fmt: str, optimize: OptimizeLevel | None) -> tuple[tuple[str, str, float], ...]:
+    """`fmt`'s output stages and their typical seconds. -f glb's body is three rows, timed
+    for the budget `optimize` asks for: a game's is the shorter path."""
+    stages = C.SHEET_OUTPUT_STAGES.get("video" if fmt in C.VIDEO_FORMATS else fmt, ())
+    seconds = C.SHEET_BODY_OPT_SECONDS.get(optimize) if fmt == "glb" else None
+    if seconds is None:
+        return stages
+    return tuple((key, label, s) for (key, label, _t), s in zip(stages, seconds, strict=True))
+
+
+def body_budget(optimize: OptimizeLevel | None) -> str:
+    """The optimize row's detail: the faces and smoothing the run asked for."""
+    faces, passes = C.BODY_OPT_PRESETS[optimize] if optimize is not None else (C.BODY_FACES, 0)
+    smoothed = ", smoothed" if passes else ""
+    level = f"{optimize} · " if optimize is not None else ""
+    return f"{level}{faces // 1000}k faces{smoothed}"
 
 
 @dataclass(frozen=True)

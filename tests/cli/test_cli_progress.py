@@ -231,6 +231,27 @@ def test_estimate_follows_this_macs_pace():
     rep.close()
 
 
+def test_glb_plan_lays_out_the_body_stage_by_stage():
+    """Guards --optimize's body work hiding in one row, and an estimate blind to its level."""
+    from threedit import cli
+
+    plain = cli._output_stages("glb", None)
+    assert [label for _k, label, _s in plain] == ["optimize", "paint texture", "write glb"]
+    for level in ("low", "medium", "high"):
+        stages = cli._output_stages("glb", level)
+        assert [k for k, _l, _t in stages] == [k for k, _l, _t in plain]
+        assert sum(s for _k, _l, s in stages) < sum(s for _k, _l, s in plain)  # a game's budget
+    assert cli._output_stages("html", None) == (("page", "write page", 6.0),)
+
+
+def test_body_budget_names_the_faces_and_smoothing():
+    """Guards the optimize row saying what the run asked for, level and all."""
+    from threedit import cli
+
+    assert cli.body_budget(None) == "40k faces"
+    assert cli.body_budget("high") == "high · 20k faces, smoothed"
+
+
 def test_no_pipeline_block_off_a_terminal():
     rep, err, _ = reporter(False)
     pipe = rep.begin_pipeline("a", "character sheet", STAGES)
