@@ -50,10 +50,11 @@ LIMB_KEYS = tuple(
     f"{s}_{k}" for s in ("l", "r") for k in ("shoulder", "elbow", "wrist", "hip", "knee", "ankle")
 )
 GATED_KEYS = (*LIMB_KEYS, "neck")
-# A loose limit for the joints a drawing hides under cloth, keyed by the joint's last word.
-# Every other gated joint sits at a silhouette the detector sees, and keeps C.RIG_MAX_ERR.
+# A loose limit for the joints cloth hides, keyed by the joint's last word. Every other gated
+# joint sits at a silhouette the detector sees, and keeps C.RIG_MAX_ERR.
 ERROR_LIMITS = {
     "hip": C.RIG_MAX_ERR_HIPS,
+    "knee": C.RIG_MAX_ERR_KNEES,
     "elbow": C.RIG_MAX_ERR_ARMS,
     "wrist": C.RIG_MAX_ERR_ARMS,
 }

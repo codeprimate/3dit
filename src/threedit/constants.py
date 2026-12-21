@@ -283,6 +283,12 @@ RIG_MAX_ERR_HIPS = 0.045  # h
 # figure in a loose coat both drift to 3.2% h on a correct, level and symmetric rig, while
 # the shoulder, knee, ankle and neck keep to 1.2-1.9%.
 RIG_MAX_ERR_ARMS = 0.04  # h: elbows and wrists
+# Straight trousers hide a knee the way a jacket hides a hip: the shape model's leg is a smooth
+# tube with no knee in it. On a heavy figure in a suit the knee keypoints scatter with the view
+# (r_knee 2.38% h, 4-24 px per view, plus two back views where both knees land near the shoe and
+# the outlier round drops them), while the joint itself is level, 3.8% apart from its pair at
+# worst and inside the mesh. Every other correct knee measured holds under 2% h.
+RIG_MAX_ERR_KNEES = 0.03  # h
 RIG_MIN_VIEWS = 4  # views each limb keypoint must be used in
 RIG_SYMMETRY = 0.2  # left and right bone lengths may differ by this share
 RIG_SOLVE_FACES = 60_000  # bone weights are solved on a copy simplified to this many faces

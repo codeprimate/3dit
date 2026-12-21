@@ -187,8 +187,22 @@ def test_hips_get_a_looser_error_limit_than_limbs(figure):
     assert rig.gate(figure, joints, err, n) is None
     err[rig.KEY["r_hip"]] = 1.2 * C.RIG_MAX_ERR_HIPS * px
     assert (rig.gate(figure, joints, err, n) or "").startswith("r_hip: reprojection error")
-    err[rig.KEY["r_hip"]], err[rig.KEY["r_knee"]] = 2.0, between
-    assert (rig.gate(figure, joints, err, n) or "").startswith("r_knee: reprojection error")
+    err[rig.KEY["r_hip"]], err[rig.KEY["l_ankle"]] = 2.0, between
+    assert (rig.gate(figure, joints, err, n) or "").startswith("l_ankle: reprojection error")
+
+
+def test_knees_get_a_looser_error_limit_than_an_ankle(figure):
+    """Guards a correct knee failing on straight trousers, which leave it no silhouette."""
+    joints = rig.build(figure, TRUE)
+    px = C.RIG_RENDER_H * C.RIG_FIGURE_SHARE
+    between = (C.RIG_MAX_ERR + C.RIG_MAX_ERR_KNEES) / 2 * px  # past an ankle's, within a knee's
+    err, n = np.full(26, 2.0), np.full(26, 12)
+    err[rig.KEY["l_knee"]] = between
+    assert rig.gate(figure, joints, err, n) is None
+    err[rig.KEY["l_knee"]] = 1.2 * C.RIG_MAX_ERR_KNEES * px
+    assert (rig.gate(figure, joints, err, n) or "").startswith("l_knee: reprojection error")
+    err[rig.KEY["l_knee"]], err[rig.KEY["r_ankle"]] = 2.0, between
+    assert (rig.gate(figure, joints, err, n) or "").startswith("r_ankle: reprojection error")
 
 
 def test_arms_get_a_looser_error_limit_than_a_shoulder(figure):
