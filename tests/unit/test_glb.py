@@ -15,12 +15,12 @@ def test_bake_paints_each_texel_at_the_surface_point_it_maps_to():
     faces = np.array([[0, 1, 2], [0, 2, 3]])
     uv = verts[:, :2].copy()  # u = x, v = y
 
-    def paint(points, _normals):
+    def paint(points, _normals, _parts):
         rgb = np.where(points[:, :1] < 0.5, [1.0, 0, 0], [0, 0, 1.0])  # x < 0.5 red, else blue
         rgb[points[:, 1] > 0.75] = [0, 1.0, 0]  # the top quarter (large v) green
         return rgb
 
-    tex = glb.bake(verts, normals, faces, uv, 32, paint)
+    tex = glb.bake(verts, normals, faces, uv, 32, paint, np.zeros(4, int))
     assert tex[8, 4].tolist() == [255, 0, 0]  # row = v, column = u
     assert tex[8, 28].tolist() == [0, 0, 255]
     assert tex[30, 16].tolist() == [0, 255, 0]
@@ -61,3 +61,14 @@ def test_ktx2_encode_leaves_no_texture_behind(tmp_path, monkeypatch):
     data = basis.encode_ktx2(rgb, shutil.which("basisu"))
     assert data[:12] == b"\xabKTX 20\xbb\r\n\x1a\n"
     assert list(tmp_path.iterdir()) == []
+
+
+def test_floating_scraps_are_dropped_and_parts_kept():
+    """Guards a scrap a cut set loose floating beside the figure, or a held prop deleted."""
+    import trimesh
+
+    body = trimesh.creation.icosphere(subdivisions=4)  # 5,120 faces
+    prop = trimesh.creation.icosphere(subdivisions=2)  # 320
+    scrap = trimesh.creation.icosphere(subdivisions=0)  # 20
+    faces = np.asarray(trimesh.util.concatenate([body, scrap, prop]).faces)
+    assert len(glb.drop_loose(faces)) == 5120 + 320

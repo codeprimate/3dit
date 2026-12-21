@@ -76,7 +76,7 @@ def test_project_refuses_the_region_for_everything_but_the_exempt():
     exempt = np.array([i % 7 == 0 for i in range(len(points))])
     fit = surface.Fit(1.0, (0.0, 0.0), (0.0, 0.0))
     panel = _flat(hands=False)
-    bare = surface.project(points, normals, panel, 0.0, fit, avoid=avoid, exempt=exempt)
+    bare = surface.project(points, normals, panel, 0.0, fit, refused=[(avoid, exempt)])
     plain = surface.project(points, normals, panel, 0.0, fit)
     in_region = np.r_[np.ones(inside.size, bool), np.zeros(outside.size, bool)]
     assert (plain.weight > 0).all()  # every point reads the panel when nothing is refused
@@ -128,3 +128,18 @@ def test_a_side_panels_drawn_hand_does_not_paint_the_body():
     assert hands is not None and not hands.points.any()  # no front hand: nothing is exempt
     fixed = surface.color_points(points, normals, views, label, cameras, hands=hands)
     assert skin_share(fixed) < 0.001
+
+
+def test_the_body_may_not_read_a_drawn_sleeve_or_glove():
+    """Guards a hip wearing a copy of a glove, which has no skin for `region` to find."""
+    marks = _marks(HAND_AT)
+    marks.points[[5, 7, 9]] = [(20, 40), (20, 80), (20, 118)]  # shoulder, elbow, wrist
+    marks.scores[[5, 7, 9]] = 1.0
+    panel = _flat(hands=False, beard=False)
+    views = Views(panel, panel, panel, "left", None, marks)
+    found = hand.arm_regions(views, "left", 0.04)
+    assert found["left"][100, 20] and found["left"][130, 20]  # the sleeve, then the glove
+    assert not found["left"][:40].any() and not found["left"][:, 60:].any()
+    assert (found["right"] == found["left"][:, ::-1]).all()
+    marks.scores[9] = C.SHEET_LANDMARK_MIN_SCORE / 2
+    assert hand.arm_regions(views, "left", 0.04) == {}

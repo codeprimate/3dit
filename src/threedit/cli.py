@@ -571,7 +571,7 @@ class _Run:
 
     def write_body(self, job: Job, name: str) -> None:
         """The rigged sheet this Job just built, as Pusherbot's body model."""
-        from threedit import basis, glb, hand, surface
+        from threedit import basis, glb, hand, rig, surface
 
         made = self.made
         if made is None:  # sheet_or_photo builds a sheet or fails for -f glb
@@ -581,17 +581,27 @@ class _Run:
         self.rep.step(name, "writing glb")
         placed = made.placed
 
-        def paint(points: np.ndarray, normals: np.ndarray) -> np.ndarray:
+        joints = placed.to_mesh(made.rig.joints.astype(float))
+        arms = hand.arm_regions(made.views, made.side, rig.arm_share(made.mesh, joints))
+
+        def paint(points: np.ndarray, normals: np.ndarray, parts: np.ndarray) -> np.ndarray:
             # The texels are their own points, so the hands are read for them, not the surface's.
             hands = hand.build(points, made.views, made.side, made.cameras)
             colors = surface.color_points(
-                points, normals, made.views, made.side, made.cameras, hands=hands
+                points,
+                normals,
+                made.views,
+                made.side,
+                made.cameras,
+                hands=hands,
+                parts=parts,
+                arms=arms,
             )
             return surface.linear_to_srgb(colors)
 
         self.rep.step(name, "painting texture")
         started = time.perf_counter()
-        body = glb.build(made.mesh, placed.to_mesh(made.rig.joints.astype(float)), paint)
+        body = glb.build(made.mesh, joints, paint)
         log.debug("%s: glb body %.1f s", name, time.perf_counter() - started)
         ktx2, basisu = None, basis.find_basisu()
         if basisu is None:

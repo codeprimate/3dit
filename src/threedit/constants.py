@@ -245,6 +245,8 @@ SHEET_HAND_HULL_DILATE = 0.024  # the keypoints' hull grows this far: the whole 
 # points this far. Measured on Vance: 99.9% of the hand lies within 4 cm of them, and the
 # nearest hip point is 8.9 cm away.
 SHEET_HAND_POINT_REACH = 0.022
+# A drawn sleeve or cuff reaches this many times the 3D arm's median radius from its bones.
+SHEET_ARM_WIDEN = 1.3
 SHEET_PIPELINE_VERSION = 8
 SCORE_WRONG_DELTA_E = 10.0  # bin/score-sheet: a point this far off the panel is plainly wrong
 # bin/score-sheet --contact (contact.py)
@@ -346,6 +348,14 @@ BODY_KTX2_ARGS = ("-etc1s", "-quality", "90", "-effort", "4", "-mipmap", "-ktx2"
 BASISU_TIMEOUT_S = 300
 BODY_HEAD_TEXEL_SCALE = 2.0  # the head's texels per cm over the rest's: face 1.6-1.9x sharper
 BODY_ROUGHNESS = 0.9  # painted color, not a shiny surface; metallic is 0
+# Welds (welds.py): limbs the shape model fused to the body, found in two X poses and cut.
+BODY_WELD_ARM_OUT_DEG = 120.0  # each arm from straight down: 30 degrees above level
+BODY_WELD_LEG_OUT_DEG = 25.0  # each leg from straight down
+BODY_WELD_SWING_DEG = 35.0  # forward on one side, back on the other
+BODY_WELD_STRETCH = 4.0  # a face spans a weld when an edge grows this many times longer...
+BODY_WELD_LENGTH = 0.03  # h: ...and this long; an armpit's edges stay under ~0.022
+BODY_WELD_SHOULDER_CLEAR = 0.8  # arm lengths: welds nearer a shoulder (arm on flank) stay whole
+BODY_WELD_ROUNDS = 2  # cut, solve the weights again, cut what still stretches
 
 # Scene file
 SCENE_FORMAT = 1

@@ -33,6 +33,7 @@ log = logging.getLogger("threedit")
 
 # COCO-WholeBody's hand keypoints, by the subject's own side: 21 joints a hand, wrist first.
 HANDS = ((112, 133), (91, 112))
+ARMS = {"left": (5, 7, 9), "right": (6, 8, 10)}  # shoulder, elbow, wrist
 
 
 @dataclass(frozen=True)
@@ -109,6 +110,46 @@ def regions(views: Views, side: SideLabel) -> dict[str, np.ndarray]:
     if side in found:
         found[OPPOSITE[side]] = np.ascontiguousarray(found[side][:, ::-1])
     return found
+
+
+def arm_regions(views: Views, side: SideLabel, radius: float) -> dict[str, np.ndarray]:
+    """The near arm the side panel draws, by view (that side, and the unseen one mirrored):
+    its landmarks from the middle of the upper arm to the wrist, C.SHEET_ARM_WIDEN times
+    `radius` (a share of the height) to each side, and the hand's hull, dilated. Empty when
+    its landmarks score too low.
+
+    `region` finds a bare hand by its skin. This one holds a sleeve and a glove as well: a
+    shape model's arm hangs centimetres from the drawn one, and the hip that shows beside it
+    would wear a copy of the arm."""
+    from PIL import Image, ImageDraw
+
+    from threedit.surface import OPPOSITE
+
+    marks = views.side_marks
+    if marks is None:
+        return {}
+    arm, (i, j) = ARMS[side], HANDS[0 if side == "right" else 1]
+    if min(marks.scores[list(arm)].min(), marks.scores[i:j].min()) < C.SHEET_LANDMARK_MIN_SCORE:
+        return {}
+    alpha = views.side[..., 3] > C.SHEET_ALPHA_CUTOFF
+    height = np.ptp(np.nonzero(alpha.any(axis=1))[0])
+    shoulder, elbow, wrist = marks.points[list(arm)]
+    drawn = Image.new("L", alpha.shape[::-1], 0)
+    brush = ImageDraw.Draw(drawn)
+
+    def stroke(path: list[np.ndarray], reach: float) -> None:
+        """The path, widened by `reach` px to each side, with round ends."""
+        brush.line([tuple(p) for p in path], fill=1, width=max(1, round(2 * reach)))
+        for x, y in path:
+            brush.ellipse((x - reach, y - reach, x + reach, y + reach), fill=1)
+
+    stroke([(shoulder + elbow) / 2, elbow, wrist], C.SHEET_ARM_WIDEN * radius * height)
+    hull = [np.array(p) for p in _hull(marks.points[i:j])]
+    if hull:
+        brush.polygon([tuple(p) for p in hull], fill=1)
+        stroke([*hull, hull[0]], C.SHEET_HAND_HULL_DILATE * height)
+    found = np.asarray(drawn) > 0
+    return {side: found, OPPOSITE[side]: np.ascontiguousarray(found[:, ::-1])}
 
 
 def hand_points(points: np.ndarray, camera: Registration, drawn: np.ndarray) -> np.ndarray:

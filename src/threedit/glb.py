@@ -35,8 +35,9 @@ BONES_PER_VERTEX = 4  # JOINTS_0 / WEIGHTS_0 hold four
 RASTER_CHUNK = 4096  # triangles rasterized at once: bounds memory
 HEAD = NAMES.index("head")
 
-# (points, unit normals), mesh frame -> sRGB in 0..1: the color the scene gives each point
-Paint = Callable[[np.ndarray, np.ndarray], np.ndarray]
+# (points, unit normals, arms), mesh frame -> sRGB in 0..1: the color the scene gives
+# each point. The arm (rig.arms_of) keeps a hidden hip from taking the glove in front of it.
+Paint = Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray]
 
 # glTF enums
 FLOAT, UBYTE, UINT = 5126, 5121, 5125
@@ -145,10 +146,11 @@ def bake(
     uv: np.ndarray,
     size: int,
     paint: Paint,
+    parts: np.ndarray,
 ) -> np.ndarray:
     """(size, size, 3) uint8: each covered texel painted at the surface point it maps to,
-    with the normal interpolated there. Empty texels copy the nearest covered one, so
-    filtering at a chart's edge never reaches black."""
+    with the normal interpolated there and its nearest corner's arm. Empty texels copy
+    the nearest covered one, so filtering at a chart's edge never reaches black."""
     from scipy.ndimage import distance_transform_edt
 
     face, bary, flat = _texels(uv[faces] * size, size)
@@ -156,9 +158,10 @@ def bake(
     where = np.einsum("nk,nkd->nd", bary, vertices[corners])
     normal = np.einsum("nk,nkd->nd", bary, normals[corners])
     normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
+    part = parts[corners[np.arange(len(corners)), bary.argmax(axis=1)]]
     img = np.zeros((size * size, 3))
     filled = np.zeros(size * size, bool)
-    img[flat], filled[flat] = paint(where, normal), True
+    img[flat], filled[flat] = paint(where, normal, part), True
     img, filled = img.reshape(size, size, 3), filled.reshape(size, size)
     if filled.any():
         found = distance_transform_edt(~filled, return_distances=False, return_indices=True)
@@ -167,14 +170,30 @@ def bake(
     return (np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8)
 
 
+def drop_loose(faces: np.ndarray) -> np.ndarray:
+    """`faces` without the loose pieces too small to be a part, as shape.clean_mesh drops
+    them from the shape model's mesh: a cut can set new ones floating."""
+    import trimesh
+
+    pieces = trimesh.graph.connected_components(
+        trimesh.graph.face_adjacency(faces), nodes=np.arange(len(faces)), min_len=1
+    )
+    floor = min(C.SHAPE_MIN_PART_SHARE * len(faces), max(len(p) for p in pieces))
+    return faces[np.sort(np.concatenate([p for p in pieces if len(p) >= floor]))]
+
+
 def build(mesh: trimesh.Trimesh, joints: np.ndarray, paint: Paint) -> Body:
     """The body from the sheet's mesh and its skeleton (mesh frame, C.RIG_JOINTS order),
     its texture colored by `paint`."""
-    from threedit import rig
+    import trimesh
 
-    simple, w = rig.solve(mesh, joints, C.BODY_FACES)
+    from threedit import rig, welds
+
+    simple, weigh = rig.solver(mesh, joints, C.BODY_FACES)
     verts = np.asarray(simple.vertices, dtype=float)
-    faces = np.asarray(simple.faces)
+    freed = welds.free(verts, np.asarray(simple.faces), joints, weigh)
+    faces, w = drop_loose(freed.faces), freed.weights
+    simple = trimesh.Trimesh(verts, faces, process=False)
     bones, weights = rig.top_k(w, BONES_PER_VERTEX)
     bones[weights == 0] = 0  # glTF: an unused slot names joint 0
     radii = rig.bone_radii(verts, joints)
@@ -182,7 +201,7 @@ def build(mesh: trimesh.Trimesh, joints: np.ndarray, paint: Paint) -> Body:
     vmap, faces, uv = unwrap(verts, faces, C.BODY_TEXTURE_PX, head, C.BODY_HEAD_TEXEL_SCALE)
     normals = np.asarray(simple.vertex_normals)[vmap]
     normals = normals / np.linalg.norm(normals, axis=1, keepdims=True)
-    texture = bake(verts[vmap], normals, faces, uv, C.BODY_TEXTURE_PX, paint)
+    texture = bake(verts[vmap], normals, faces, uv, C.BODY_TEXTURE_PX, paint, rig.arms_of(w)[vmap])
     scale, offset = to_meters(verts, joints)
     return Body(
         vertices=(verts[vmap] * scale + offset).astype(np.float32),

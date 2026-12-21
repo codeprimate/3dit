@@ -323,3 +323,23 @@ def test_bone_radii_name_only_bones_their_parent_identifies():
     radii = rig.bone_radii(np.asarray(mesh.vertices), rig.build(mesh, X))
     assert radii and not {"pelvis", "chest"} & radii.keys()
     assert all(r > 0 for r in radii.values())
+
+
+def test_a_patch_of_hand_nearer_the_hip_still_follows_the_hand(figure):
+    """Guards a thumb bound to the pelvis: it stays at the hip on streaks when the arm lifts."""
+    verts, faces = np.asarray(figure.vertices), np.asarray(figure.faces)
+    wrist, pelvis = rig.WEIGHTED.index("l_wrist"), rig.WEIGHTED.index("pelvis")
+    to_surface = rig._bone_distances(verts, rig.build(figure, TRUE))[2]
+    source = to_surface.argmin(axis=1)
+    hand = np.nonzero(source == wrist)[0]
+    thumb = hand[np.linalg.norm(verts[hand] - verts[hand[0]], axis=1) < 0.03]
+    source[thumb] = pelvis
+    fixed = rig._rejoin(source, faces, to_surface)
+    arm = rig.PARTS[wrist]
+    assert (rig.PARTS[fixed[thumb]] == arm).all()
+    # A patch of another part on the leg, as a coat's hem is, stays as it was.
+    source[thumb] = wrist
+    shin = np.nonzero(source == rig.WEIGHTED.index("l_knee"))[0]
+    hem = shin[np.linalg.norm(verts[shin] - verts[shin[0]], axis=1) < 0.03]
+    source[hem] = pelvis
+    assert (rig._rejoin(source, faces, to_surface)[hem] == pelvis).all()

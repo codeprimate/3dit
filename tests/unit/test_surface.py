@@ -153,3 +153,18 @@ def test_fill_takes_color_from_the_surface_facing_the_same_way():
     colors = np.concatenate([np.tile([0.8, 0.6, 0.3], (20, 1)), np.tile([0.2, 0.4, 0.1], (20, 1))])
     filled = surface._surface_fill(points, normals, known, colors, ~known)
     assert np.allclose(filled[0], [0.8, 0.6, 0.3])
+
+
+def test_a_hidden_hip_is_filled_from_the_body_not_the_glove():
+    """Guards the hip behind a hand wearing a copy of the glove once the arm lifts."""
+    line = np.linspace(0, 1, 40)
+    glove = np.stack([np.full(40, 0.1), line, np.zeros(40)], axis=1)  # right beside the hip
+    coat = np.stack([np.zeros(40), line, np.full(40, 0.5)], axis=1)
+    hip = np.stack([np.zeros(40), line, np.zeros(40)], axis=1)
+    points = np.concatenate([glove, coat, hip])
+    normals = np.tile([1.0, 0, 0], (120, 1))
+    known = np.arange(120) < 80
+    colors = np.repeat([[0.1, 0.1, 0.1], [0.8, 0, 0]], 40, axis=0)
+    parts = np.repeat([0, -1, -1], 40)
+    filled = surface._part_fill(points, normals, known, colors, ~known, parts)
+    assert np.allclose(filled, [0.8, 0, 0])

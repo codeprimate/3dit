@@ -8,6 +8,7 @@ mesh's projection by height and bbox center, so panels need not agree in scale o
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,7 @@ import numpy as np
 from threedit import constants as C
 from threedit import hand
 from threedit.contracts import SideLabel, Views
+from threedit.rig import BODY
 
 if TYPE_CHECKING:
     import trimesh
@@ -297,6 +299,9 @@ class Projection:
     weight: np.ndarray  # (N,): facing, edge distance and visibility; 0 where unseen
 
 
+Refusal = tuple[np.ndarray, np.ndarray]  # (H, W) bool pixels, (N,) bool points let in
+
+
 def project(
     points: np.ndarray,
     normals: np.ndarray,
@@ -305,16 +310,15 @@ def project(
     f: Fit | None,
     warp: RowWarp | None = None,
     lookup: LookupWarp | None = None,
-    avoid: np.ndarray | None = None,
-    exempt: np.ndarray | None = None,
+    refused: Sequence[Refusal] = (),
 ) -> Projection:
     """Look up each point in a panel (uint8 RGBA) from a camera at `azimuth`, through the 2D
     fit `f` (else a bounding-box fit). Hidden points, points outside the eroded mask and
     points turned away get no weight; trust fades in from the mask's edge. A `lookup` moves
     where each point reads the panel; which points are hidden stays the surface's own.
 
-    `avoid` is a panel-shaped mask (hand.py: the hand a sheet draws) that only the points
-    `exempt` may read: any other point that reads it gets no weight from this panel at all."""
+    Each of `refused` is a panel-shaped mask (hand.py: the hand or arm a sheet draws) and the
+    points that may read it: any other that does gets no weight from this panel at all."""
     from scipy import ndimage
 
     img = rgba.astype(np.float32) / 255
@@ -349,8 +353,8 @@ def project(
     facing = np.clip(normals @ (R.T @ np.array([0, 0, 1.0])), 0, None)
     ok = visible & core[vc, uc] & (facing > 0.05)
     weight = facing**C.SHEET_FACING_POWER * inner[vc, uc] * ok
-    if avoid is not None:
-        weight = np.where(avoid[vc, uc] & ~(exempt if exempt is not None else False), 0.0, weight)
+    for region, allowed in refused:
+        weight = np.where(region[vc, uc] & ~allowed, 0.0, weight)
     return Projection(srgb_to_linear(img[vc, uc, :3].astype(np.float64)), weight)
 
 
@@ -362,6 +366,8 @@ def color_points(
     cameras: dict[str, Registration] | None = None,
     without: str | None = None,
     hands: Hands | None = None,
+    parts: np.ndarray | None = None,
+    arms: dict[str, np.ndarray] | None = None,
 ) -> np.ndarray:
     """Linear RGB per point: a facing²-weighted blend of the views that see it, each
     through its registered 2D fit (else a bounding-box fit). The mirrored side view only
@@ -369,7 +375,9 @@ def color_points(
 
     `without` leaves one view out ("front", "back" or the seen side, which takes its
     mirror with it), so the score can ask how well the rest predict it. `hands` is
-    hand.py's drawn hands: a point that is not a hand may not read one."""
+    hand.py's drawn hands: a point that is not a hand may not read one. `parts` is
+    each point's part, an arm's index or rig.BODY for the rest: a point no view sees takes
+    its color from its own part only, and only an arm may read `arms`, hand.arm_regions'."""
     if hands is not None and len(hands.points) != len(points):
         raise ValueError(f"hands read {len(hands.points)} points, not {len(points)}")
     acc = np.zeros((len(points), 3))
@@ -380,8 +388,11 @@ def color_points(
         if source == without:
             continue
         camera = cameras.get(view) if cameras else None
-        drawn = hands.regions.get(view) if hands else None
-        exempt = hands.points if hands else None
+        refused = []
+        if hands is not None and view in hands.regions:
+            refused.append((hands.regions[view], hands.points))
+        if arms and parts is not None and view in arms:
+            refused.append((arms[view], parts != BODY))
         if camera:
             proj = project(
                 points,
@@ -391,11 +402,10 @@ def color_points(
                 camera.fit,
                 camera.warp,
                 camera.lookup,
-                drawn,
-                exempt,
+                refused,
             )
         else:
-            proj = project(points, normals, rgba, AZIMUTH[view], None, None, None, drawn, exempt)
+            proj = project(points, normals, rgba, AZIMUTH[view], None, None, None, refused)
         if trust < 1.0:
             mirror = proj  # the unseen side: only where no real view reaches
             continue
@@ -413,13 +423,38 @@ def color_points(
     colors[known] = acc[known] / wsum[known, None]
     weak = ~known
     if known.any() and weak.any():
-        prior = _surface_fill(points, normals, known, colors[known], weak)
+        prior = _part_fill(points, normals, known, colors[known], weak, parts)
         # a weak sample (grazing, at a mask edge) counts for what it is worth, the fill for the rest
         colors[weak] = (acc[weak] + (trust - wsum[weak])[:, None] * prior) / trust
     elif weak.any():
         colored = wsum > 1e-9
         colors[colored] = acc[colored] / wsum[colored, None]
     return np.clip(colors, 0.0, 1.0)
+
+
+def _part_fill(
+    points: np.ndarray,
+    normals: np.ndarray,
+    known: np.ndarray,
+    colors: np.ndarray,
+    want: np.ndarray,
+    parts: np.ndarray | None,
+) -> np.ndarray:
+    """_surface_fill within each body part. The hip behind a hand has the back of the glove
+    as its nearest known surface facing the same way, and would wear a copy of it. A part
+    with nothing known fills from every part."""
+    if parts is None:
+        return _surface_fill(points, normals, known, colors, want)
+    out = np.empty((int(want.sum()), 3))
+    for part in np.unique(parts[want]):
+        source = known & (parts == part)
+        if source.sum() < C.SHEET_FILL_NEIGHBORS:
+            source = known
+        mine = want & (parts == part)
+        out[parts[want] == part] = _surface_fill(
+            points, normals, source, colors[source[known]], mine
+        )
+    return out
 
 
 def _surface_fill(

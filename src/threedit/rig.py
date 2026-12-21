@@ -371,6 +371,38 @@ COLUMNS = np.array([JOINT[n] for n in WEIGHTED])  # weight column -> the joint t
 SEGMENTS = tuple((WEIGHTED.index(p), JOINT[p], JOINT[n]) for n, p in C.RIG_JOINTS if p is not None)
 
 
+ARM_ROOTS = ("l_shoulder", "r_shoulder")
+LIMB_ROOTS = (*ARM_ROOTS, "l_hip", "r_hip")
+ARM_PARTS = tuple(LIMB_ROOTS.index(r) for r in ARM_ROOTS)
+BODY = -1  # the part of a column no limb root moves
+
+
+def _parts() -> np.ndarray:
+    """(columns,) the limb each weight column belongs to (index into LIMB_ROOTS), or BODY."""
+    part = np.full(len(C.RIG_JOINTS), BODY)
+    for j, p in enumerate(PARENTS):  # parents come before children in C.RIG_JOINTS
+        name = C.RIG_JOINTS[j][0]
+        part[j] = LIMB_ROOTS.index(name) if name in LIMB_ROOTS else part[p] if p >= 0 else BODY
+    return part[COLUMNS]
+
+
+PARTS = _parts()
+
+
+def arms_of(w: np.ndarray) -> np.ndarray:
+    """(V,) the arm (index into LIMB_ROOTS) that moves each vertex most, or BODY. A leg counts
+    as body: a coat's hem moves with the thigh and is still the coat."""
+    part = parts_of(w)
+    return np.where(np.isin(part, ARM_PARTS), part, BODY)
+
+
+def parts_of(w: np.ndarray) -> np.ndarray:
+    """(V,) the part (as in PARTS) that moves each vertex most. w (V, columns)."""
+    names = np.array([BODY, *range(len(LIMB_ROOTS))])
+    share = np.stack([w[:, PARTS == part].sum(axis=1) for part in names], axis=1)
+    return names[share.argmax(axis=1)]
+
+
 @dataclass(frozen=True)
 class Skin:
     bones: np.ndarray  # (N, RIG_BONES_PER_SPLAT) uint8 joint indices
@@ -466,6 +498,13 @@ def bone_radii(points: np.ndarray, joints: np.ndarray) -> dict[str, float]:
     }
 
 
+def arm_share(mesh: trimesh.Trimesh, joints: np.ndarray) -> float:
+    """The thicker arm bone's radius over the figure's height."""
+    radii = bone_radii(np.asarray(mesh.vertices), joints)
+    names = [f"{s}_{j}" for s in ("l", "r") for j in ("shoulder", "elbow")]
+    return max(radii.get(n, 0.0) for n in names) / float(np.ptp(mesh.bounds[:, 1]))
+
+
 def _bone_distances(
     points: np.ndarray, joints: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -532,6 +571,44 @@ def _laplacian(verts: np.ndarray, faces: np.ndarray) -> tuple[sparse.csr_matrix,
     return L, np.maximum(mass, 1e-12)
 
 
+def _rejoin(source: np.ndarray, faces: np.ndarray, to_surface: np.ndarray) -> np.ndarray:
+    """`source` with each stray patch on an arm handed to that arm.
+
+    A thumb beside the hip can lie nearer the pelvis's surface than the hand's, and it would
+    stay at the hip when the arm lifts, on streaks of stretched skin. Each part is one piece
+    of surface, so a smaller second piece with an arm all around it is the arm's: its
+    vertices take their nearest bone there. Only arms: a long coat's hem is a second piece
+    of leg inside the coat, and it must go on swinging with the leg."""
+    from scipy import sparse
+    from scipy.sparse.csgraph import connected_components
+
+    n = len(source)
+    part = PARTS[source]
+    edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    edges = np.concatenate([edges, edges[:, ::-1]])
+    a, b = edges.T
+    same = part[a] == part[b]
+    graph = sparse.coo_matrix((np.ones(same.sum()), (a[same], b[same])), shape=(n, n))
+    _count, piece = connected_components(graph, directed=False)
+    size = np.bincount(piece)
+    border = edges[~same]
+    out = source.copy()
+    for p in np.unique(part):
+        pieces = np.unique(piece[part == p])
+        for stray in pieces[pieces != pieces[size[pieces].argmax()]]:
+            around = border[piece[border[:, 0]] == stray, 1]
+            if not len(around):
+                continue
+            owner = np.bincount(piece[around]).argmax()
+            arm = part[piece == owner][0]
+            if arm not in ARM_PARTS or size[owner] <= size[stray]:
+                continue
+            mine = piece == stray
+            columns = np.nonzero(PARTS == arm)[0]
+            out[mine] = columns[to_surface[np.ix_(mine, columns)].argmin(axis=1)]
+    return out
+
+
 def heat_weights(
     mesh: trimesh.Trimesh, joints: np.ndarray, grid: tuple[np.ndarray, np.ndarray], step: float
 ) -> np.ndarray:
@@ -548,6 +625,7 @@ def heat_weights(
         col = order[:, r]
         seen = _sees(grid[0], grid[1], step, verts, near[rows, col])
         source = np.where(seen, col, source)
+    source = _rejoin(source, faces, to_surface)
     d = np.maximum(dist[rows, source], step)
     L, mass = _laplacian(verts, faces)
     heat = mass / d**2
@@ -576,13 +654,16 @@ def quantize(w: np.ndarray) -> Skin:
     return Skin(bones.astype(np.uint8), q.astype(np.uint8))
 
 
-def solve(
+def solver(
     mesh: trimesh.Trimesh, joints: np.ndarray, faces: int
-) -> tuple[trimesh.Trimesh, np.ndarray]:
-    """A copy of `mesh` simplified to at most `faces`, and bone weights on its vertices.
+) -> tuple[trimesh.Trimesh, Callable[[np.ndarray], np.ndarray]]:
+    """A copy of `mesh` simplified to at most `faces`, and a function giving bone weights on
+    its vertices for any faces over them (the copy's own, or those faces cut and patched).
 
     Line of sight runs through the full mesh's inside, so simplifying never opens a path.
     """
+    import trimesh
+
     h = float(mesh.bounds[1, 1] - mesh.bounds[0, 1])
     step = h / C.RIG_VOXELS
     grid = occupancy(mesh, step)
@@ -591,7 +672,20 @@ def solve(
     else:
         solve_mesh = mesh.copy()
     solve_mesh.remove_unreferenced_vertices()
-    return solve_mesh, heat_weights(solve_mesh, joints, grid, step)
+
+    def weigh(over: np.ndarray) -> np.ndarray:
+        surface = trimesh.Trimesh(solve_mesh.vertices, over, process=False)
+        return heat_weights(surface, joints, grid, step)
+
+    return solve_mesh, weigh
+
+
+def solve(
+    mesh: trimesh.Trimesh, joints: np.ndarray, faces: int
+) -> tuple[trimesh.Trimesh, np.ndarray]:
+    """A copy of `mesh` simplified to at most `faces`, and bone weights on its vertices."""
+    solve_mesh, weigh = solver(mesh, joints, faces)
+    return solve_mesh, weigh(np.asarray(solve_mesh.faces))
 
 
 def skin(mesh: trimesh.Trimesh, joints: np.ndarray, points: np.ndarray) -> Skin:
