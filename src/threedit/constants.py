@@ -289,6 +289,17 @@ RIG_MAX_ERR_ARMS = 0.04  # h: elbows and wrists
 # the outlier round drops them), while the joint itself is level, 3.8% apart from its pair at
 # worst and inside the mesh. Every other correct knee measured holds under 2% h.
 RIG_MAX_ERR_KNEES = 0.03  # h
+# A padded robe hides a shoulder the way a jacket hides a hip: the shape model has no robe, so
+# the drawn shoulder sits on the fleece, and the detector's keypoint drifts with the view (3-27
+# px per view on a round figure in a fluffy pink robe, 13.1 and 11.1 px at 2.01 and 1.71% h),
+# while the joint itself sits level (both shoulders at y 0.131 of the mesh's height), 3.7% apart
+# from its pair at worst and inside the mesh. Every other correct shoulder measured holds under
+# 1.6% h.
+RIG_MAX_ERR_SHOULDERS = 0.025  # h
+# A collar and hair hide the neck on the same figures, where a raised shoulder and a sunk head
+# leave it no silhouette: 14.9 px (2.29% h) on the robe figure, scattered 3-21 px per view, and
+# 12.9 px (1.98% h) on the suit figure, against 6.3 px (0.97% h) on a Santa in a fur collar.
+RIG_MAX_ERR_NECK = 0.028  # h
 RIG_MIN_VIEWS = 4  # views each limb keypoint must be used in
 RIG_SYMMETRY = 0.2  # left and right bone lengths may differ by this share
 RIG_SOLVE_FACES = 60_000  # bone weights are solved on a copy simplified to this many faces

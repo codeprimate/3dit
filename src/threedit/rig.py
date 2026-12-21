@@ -53,10 +53,12 @@ GATED_KEYS = (*LIMB_KEYS, "neck")
 # A loose limit for the joints cloth hides, keyed by the joint's last word. Every other gated
 # joint sits at a silhouette the detector sees, and keeps C.RIG_MAX_ERR.
 ERROR_LIMITS = {
-    "hip": C.RIG_MAX_ERR_HIPS,
-    "knee": C.RIG_MAX_ERR_KNEES,
+    "shoulder": C.RIG_MAX_ERR_SHOULDERS,
     "elbow": C.RIG_MAX_ERR_ARMS,
     "wrist": C.RIG_MAX_ERR_ARMS,
+    "hip": C.RIG_MAX_ERR_HIPS,
+    "knee": C.RIG_MAX_ERR_KNEES,
+    "neck": C.RIG_MAX_ERR_NECK,
 }
 BONE_PAIRS = (("shoulder", "elbow"), ("elbow", "wrist"), ("hip", "knee"), ("knee", "ankle"))
 
