@@ -28,7 +28,7 @@ uv tool install --editable .       # the global `3dit`; follows source edits
 | `uv run 3dit ...` | Run the CLI from source. |
 | `bin/test` | Lint, then unit and CLI tests. |
 | `bin/test unit\|cli\|gpu\|ops\|all` | One layer, or everything (`all` leaves out `sheet`). |
-| `bin/test sheet` | Character-sheet models on MPS. The first run downloads about 7.4 GB. |
+| `bin/test sheet` | Character-sheet models on MPS. The first run downloads about 7.4 GB, and the paint model's test 6.4 GB more (about 5 minutes and 30 GB of memory each run). |
 | `bin/test cov` | Line coverage of the unit, CLI and GPU tests, with missed lines (about 2 min). |
 | `bin/lint [--fix]` | ruff check and format check; `--fix` applies both. |
 | `bin/audit` | Security lint (ruff `S`) and dependency advisories (`pip-audit`). |
@@ -75,6 +75,8 @@ Pure planning code needs no GPU. Only `predict.py` and `render.py` import torch,
 | `score.py` | `bin/score-sheet`: recovers a sheet scene's surface, recolors it and scores each panel. |
 | `contact.py` | `bin/score-sheet --contact`: renders the saved scene and the current coloring side by side. |
 | `clip/` | CLIP's vision config and the stored prompt embeddings (`tests/fixtures/make_clip_prompts.py` writes them). |
+| `repaint.py` | `--repaint`: Hunyuan3D-Paint 2.1 on MLX. Draws the mesh's normal and position maps, has the paint model draw six views from the panels, and returns each with the exact camera that drew it. `surface.color_points` colors from them. |
+| `vendor/hy3dpaint_mlx/` | The MLX port of Hunyuan3D-Paint 2.1 (`dgrauet/Hunyuan3D-2.1-mlx@13c70e4`), trimmed and vendored with its license; see its README. Loads local files only. |
 | `vendor/hy3dgen_shapegen/` | Hunyuan3D-2's shape pipeline, vendored with its license; see its README. |
 | `render.py` | metalsplat on MPS; linear to sRGB, NaN check, quantize. |
 | `encode.py` | ffmpeg discovery, arguments, frame streaming, atomic rename. |

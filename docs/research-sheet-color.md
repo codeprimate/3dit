@@ -146,6 +146,8 @@ Options, simplest first:
 
 ### 7. Generate the missing views (largest change)
 
+Built as `--repaint`: see [spec-repaint.md](spec-repaint.md) and [plan-repaint.md](plan-repaint.md).
+
 Multi-view diffusion conditioned on the mesh renders new views that agree with the geometry by construction, so registration problems vanish for them:
 
 - **Hunyuan3D-Paint** (2.0 or 2.1): Tencent's texture stage, the sibling of the shape model 3dit already uses. Upstream needs a CUDA rasterizer, but community ports now run it on Apple Silicon: an MPS port of 2.1 and an MLX port (`dgrauet/Hunyuan3D-2.1-mlx`). 3dit's own projector could replace its rasterizer and baking.

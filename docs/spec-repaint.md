@@ -119,25 +119,25 @@ Patterns to follow: lazy tool loading through `get_tool`, `ModelCache` entries i
 
 ## Acceptance Criteria
 
-- [ ] `3dit sheet.png --repaint` writes a page whose figure is colored from six generated views; the same command without the flag is byte-for-byte the current behavior.
-- [ ] `-f glb --repaint` writes a body that passes Pusherbot's contract, with the same mesh, UVs, rig and weld cuts as without the flag.
-- [ ] A repainted `.ply` is not reused by a run without `--repaint`, and the reverse.
+- [x] `3dit sheet.png --repaint` writes a page whose figure is colored from six generated views; the same command without the flag is byte-for-byte the current behavior. (Proven on fakes and on the test figure; no real run yet.)
+- [x] `-f glb --repaint` writes a body that passes Pusherbot's contract, with the same mesh, UVs, rig and weld cuts as without the flag.
+- [x] A repainted `.ply` is not reused by a run without `--repaint`, and the reverse.
 - [ ] On the Grandma sheet, the turntable shows one face at every 45° step and no panel-seam patches on the robe.
-- [ ] `--as photo --repaint` is a usage error; a photo with `--repaint` warns once and proceeds.
-- [ ] A failed paint-model download fails the Job with a message that names the fix.
-- [ ] `3dit models` lists the paint files; `3dit doctor` checks MLX.
-- [ ] `bin/test` and `bin/lint` pass. No routine test runs the diffusion.
+- [x] `--as photo --repaint` is a usage error; a photo with `--repaint` warns once and proceeds.
+- [x] A failed paint-model download fails the Job with a message that names the fix.
+- [x] `3dit models` lists the paint files; `3dit doctor` checks MLX.
+- [x] `bin/test` and `bin/lint` pass. No routine test runs the diffusion.
 
 ## Implementation Tasks
 
-- [ ] Vendor the port subset; load it from a local folder; reproduce the experiment's six views for Grandma.
-- [ ] Model registry entries, verifier, constants, `3dit models`, `doctor`.
-- [ ] `Repainter` and `GeneratedViews`; release rules for torch and MLX memory.
-- [ ] Projector: rotation cameras with elevation; exact-camera path through `color_points`.
-- [ ] Derive each view's exact camera from the renderer's normalization; test it by projecting the mesh into a view and comparing with the renderer's coverage.
-- [ ] CLI: flag, usage rules, key, stages, progress, both branches.
+- [x] Vendor the port subset; load it from a local folder; reproduce the experiment's six views for Grandma.
+- [x] Model registry entries, verifier, constants, `3dit models`, `doctor`.
+- [x] `Repainter` and `GeneratedViews`; release rules for torch and MLX memory.
+- [x] Projector: rotation cameras with elevation; exact-camera path through `color_points`.
+- [x] Derive each view's exact camera from the renderer's normalization; test it by projecting the mesh into a view and comparing with the renderer's coverage.
+- [x] CLI: flag, usage rules, key, stages, progress, both branches.
 - [ ] Tests, then one measured end-to-end run for timings and stage seconds.
-- [ ] Docs and changelog.
+- [ ] Docs and changelog. (Docs done; the changelog entry is left to the release.)
 
 ## Risk Assessment
 

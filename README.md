@@ -53,6 +53,7 @@ Each image gets two files beside it: `photo.ply`, the 3D scene, and `photo.<form
 | `--focal MM` | The photo's 35 mm-equivalent focal length. Default: from EXIF, else 50. |
 | `--as sheet\|photo` | Treat every image as a character sheet, or as a photo. Default: 3dit decides. |
 | `--size SIZE` | `-f glb` only: the model's triangles and texture, `s`, `m`, `l`, `xl` or `full`. Default `l`. See [Models for Pusherbot](#models-for-pusherbot). |
+| `--repaint` | Character sheets only: color the figure from six views a paint model draws of it, not from the sheet's panels. One consistent figure from every angle, with less of the panels' fine detail. About 5 minutes more and about 30 GB of memory. |
 | `--force` | Replace outputs that already exist. |
 | `--verbose` | Debug logs and full tracebacks. |
 
@@ -120,7 +121,7 @@ Everything is inside the file: the scene, the viewer, and a copy of the original
 
 ## Models and disk
 
-The SHARP model (2.8 GB) downloads on first use, and the seven sheet models (7.4 GB) on the first character sheet, all to `~/.cache/3dit/models`, or `$XDG_CACHE_HOME/3dit/models`. Each download is pinned by checksum.
+The SHARP model (2.8 GB) downloads on first use, and the seven sheet models (7.4 GB) on the first character sheet, and the three paint model files (6.4 GB) on the first `--repaint`, all to `~/.cache/3dit/models`, or `$XDG_CACHE_HOME/3dit/models`. Each download is pinned by checksum.
 
 ```bash
 3dit models                 # where they are, their sizes, what each is for

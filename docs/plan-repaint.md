@@ -189,13 +189,13 @@ Each phase ends with `bin/test` green and the default path unchanged.
   - For Phase 4: a view upscaled 4× shares the 2048 px map grid (index' = 4i + 1.5), so the 2048 px coverage can serve as the upscaled alpha.
   - `Job.release_gpu` releases every tool after each Job, so the paint model reloads per sheet (0.1 s from a warm disk cache).
 
-## Phase 3: Exact-camera coloring - 📋 Planned
+## Phase 3: Exact-camera coloring - ✅ Completed
 *Incremental Goal: `surface.color_points` colors any points from `GeneratedViews`. The panel path gives the same numbers as before.*
 
-### Task 3.1: Rotation cameras in the projector - 📋 Planned
+### Task 3.1: Rotation cameras in the projector - ✅ Completed
 *Spec Reference: Functional Requirements (Coloring from generated views), Deep dive (the projector assumes an upright view)*
 
-- [ ] 3.1.1 **Let `project` take a rotation and the figure's height** - 📋 Planned
+- [x] 3.1.1 **Let `project` take a rotation and the figure's height** - ✅ Completed
   - *Hint*: `surface.project` builds `R = rotation(azimuth)` and scales its depth tolerance, erosion and edge ramp by `p[:, 1].max() - p[:, 1].min()`.
   - *Consider*: callers pass an azimuth today (`color_points`, `score.py`). Keep that call working: an azimuth becomes `rotation(azimuth)` at the call site, and the figure's height defaults to today's value for an upright view, so panel-path numbers do not move.
   - *Files*: `src/threedit/surface.py`, `src/threedit/score.py`.
@@ -206,10 +206,10 @@ Each phase ends with `bin/test` green and the default path unchanged.
   - **Testing Strategy**:
     - **Unit Testing**: `tests/unit/test_surface.py`: before the change, record `color_points` output on the existing synthetic figure; after it, the output is equal. A top-down camera on a box colors its top face and nothing else. From above, erosion in pixels equals the upright view's.
 
-### Task 3.2: `color_points` from generated views - 📋 Planned
+### Task 3.2: `color_points` from generated views - ✅ Completed
 *Spec Reference: Functional Requirements (Coloring from generated views)*
 
-- [ ] 3.2.1 **Add the generated-views path** - 📋 Planned
+- [x] 3.2.1 **Add the generated-views path** - ✅ Completed
   - *Hint*: `color_points` loops `_panels_u8`, accumulates `weight × rgb`, then fills weak points by part.
   - *Consider*: one function, two sources. A small `_sources` step yields `(rgba, rotation, fit, weight, power, warps, refusals)` for either kind; the accumulate and fill code is shared. No mirror, hands, arms or warps for generated views.
   - *Files*: `src/threedit/surface.py`, `src/threedit/constants.py` (`REPAINT_FACING_POWER = 4`).
@@ -221,18 +221,23 @@ Each phase ends with `bin/test` green and the default path unchanged.
     - **Unit Testing**: a box with six flat-colored generated views takes each face's color; where two views see a point, the heavier view wins by its weight; a point no view sees takes its part's color.
     - **Integration Testing**: `tests/unit/test_repaint.py` (`gpu`): color an L-shaped mesh's sampled points from views whose pixels are the renderer's own position maps. Each point's color then equals its own position, within one pixel's step, so the projector and the cameras agree end to end.
 
-### Phase 3 Validation - 📋 Planned
+### Phase 3 Validation - 🔍 Under Review
 - **Acceptance Criteria**: panel-path output unchanged; the box and coverage tests pass.
 - **Testing Strategy**: `bin/test`, `bin/test gpu`; `bin/score-sheet` on one of the owner's sheets gives the same table as before the change.
 - **Rollback Plan**: revert `surface.py` and `score.py`.
+- **Result (2026-12-22)**: commit `b8c7866`.
+  - `project` takes `camera` as an azimuth or a rotation, plus `height` and `power`. `score.py` needed no edit: it still passes an azimuth.
+  - Panel path: old and new `color_points` are equal to the bit on the test figure, with three panels and with four. `bin/score-sheet` on an owner's sheet was not run.
+  - From the renderer's own position maps, the median point is within 1/255 of its own position and 85% are within 3/255. The rest are filled from neighbors.
+  - Top and bottom views weigh 0.05, which equals `SHEET_FILL_TRUST`. A point only they see is therefore blended with its part's nearby color. Watch the top of the head on the first real run.
 
-## Phase 4: The flag - 📋 Planned
+## Phase 4: The flag - ✅ Completed
 *Incremental Goal: `3dit sheet.png --repaint` writes a repainted scene and page; `-f glb --repaint` writes a repainted body.*
 
-### Task 4.1: Flag, usage and key - 📋 Planned
+### Task 4.1: Flag, usage and key - ✅ Completed
 *Spec Reference: Functional Requirements (The flag, The scene key), Edge Cases*
 
-- [ ] 4.1.1 **Parse and validate `--repaint`** - 📋 Planned
+- [x] 4.1.1 **Parse and validate `--repaint`** - ✅ Completed
   - *Hint*: `--force` in `cli.py`'s parser; the usage errors beside `OPTIMIZE_NEEDS_GLB`; `contracts.Options`.
   - *Files*: `src/threedit/cli.py`, `src/threedit/contracts.py`, `tests/unit/test_cli_args.py`.
   - **IMPLEMENTATION PLAN**:
@@ -240,7 +245,7 @@ Each phase ends with `bin/test` green and the default path unchanged.
   - **Testing Strategy**:
     - **Test Cases**: the flag parses; the usage error's text; the photo warning appears once.
 
-- [ ] 4.1.2 **Separate the scene keys** - 📋 Planned
+- [x] 4.1.2 **Separate the scene keys** - ✅ Completed
   - *Hint*: `scene.sheet_key` hashes `sheet|sha|shape id|pipeline|format`; `cli.sheet_or_photo` compares it; `score.check_scene` builds every pipeline version's key.
   - *Files*: `src/threedit/scene.py`, `src/threedit/cli.py`, `src/threedit/score.py`, `tests/unit/test_scene.py`, `tests/unit/test_score.py`.
   - *Risk*: changing the default key would orphan every saved scene. The panel key must stay byte-identical.
@@ -251,10 +256,10 @@ Each phase ends with `bin/test` green and the default path unchanged.
   - **Testing Strategy**:
     - **Test Cases**: the panel key equals a recorded literal; the two keys differ; a repainted `.ply` is not reused without the flag and the reverse; `score-sheet` names a repainted scene.
 
-### Task 4.2: The pipeline branches - 📋 Planned
+### Task 4.2: The pipeline branches - ✅ Completed
 *Spec Reference: Functional Requirements (Pipeline, Coloring), Technical Constraints (Memory), Edge Cases*
 
-- [ ] 4.2.1 **Repaint in `sheet_for`** - 📋 Planned
+- [x] 4.2.1 **Repaint in `sheet_for`** - ✅ Completed
   - *Hint*: `sheet_for` runs model, shaping, surface, upscale, color, rig; `SHEET_STAGES` names the rows; `unload_shape` exists for SHARP.
   - *Consider*: order under the flag: shape, `unload_shape()`, load paint model, generate views, release it, upscale the six views with the upscaler, color, rig. `_Made` carries the color source so `write_body` can use it.
   - *Files*: `src/threedit/cli.py`, `src/threedit/constants.py`, `src/threedit/upscale.py`.
@@ -270,7 +275,7 @@ Each phase ends with `bin/test` green and the default path unchanged.
     - **Unit Testing**: `tests/fakes.py` gains `FakeRepainter`, returning six flat-colored views for any mesh.
     - **Integration Testing**: `tests/cli/test_cli_sheets.py`: with the flag, the fake repainter is called once with three references, the shape tool is unloaded first, the page's splat colors come from the fake's views, and the plan shows the three rows. Without the flag, the repainter is never built. A repainter that raises `ModelError` fails the Job and saves no `.ply`.
 
-- [ ] 4.2.2 **Repaint in `write_body`** - 📋 Planned
+- [x] 4.2.2 **Repaint in `write_body`** - ✅ Completed
   - *Hint*: `write_body`'s `paint` closure calls `hand.build` and `color_points` with `made.views`, `made.cameras` and `arms`.
   - *Files*: `src/threedit/cli.py`, `tests/cli/test_cli_glb.py`.
   - **IMPLEMENTATION PLAN**:
@@ -278,10 +283,16 @@ Each phase ends with `bin/test` green and the default path unchanged.
   - **Testing Strategy**:
     - **Integration Testing**: `-f glb --repaint` with the fakes passes `tests/body_contract.py`, and its texture holds the fake views' colors. The mesh, UVs, joints and weights equal the run without the flag.
 
-### Phase 4 Validation - 📋 Planned
+### Phase 4 Validation - 🔍 Under Review
 - **Acceptance Criteria**: the spec's first six acceptance boxes, with fakes in tests and one real run each for a page and a body.
 - **Testing Strategy**: `bin/test`; then, with the owner's go-ahead, `3dit Grandma.png --repaint` and `-f glb --repaint` in the background.
 - **Rollback Plan**: the flag is the only entry point. Remove it and the branches are dead code to delete.
+- **Result (2026-12-22)**: commit `9f072cb`. `bin/test` 438 passed, on fakes. The two real runs wait for the owner's go-ahead.
+  - The stage list is `SHEET_REPAINT_STAGES`: `paint_model`, `repaint`, `color` stand where `upscale`, `color` did. The six views' upscale is inside the `repaint` row.
+  - The panels are not upscaled under the flag: nothing reads them for color. They are still registered, for the side label and `_Made`.
+  - A sheet with both sides passes four panels; the repainter keeps the first three (`REPAINT_MAX_REFERENCES`).
+  - `repaint.map_mesh` now simplifies gently through `rig.simplify`, so the views are painted on a surface close to the body's.
+  - The photo warning is given where a photo is made, so a reused photo scene warns too.
 
 ## Phase 5: Measure and document - 📋 Planned
 *Incremental Goal: measured stage times and memory, the open investigations answered, docs current.*
@@ -307,7 +318,7 @@ Each phase ends with `bin/test` green and the default path unchanged.
 ### Task 5.2: Documentation and acceptance - 📋 Planned
 *Spec Reference: Acceptance Criteria, Affected Components (docs)*
 
-- [ ] 5.2.1 **Update the docs** - 📋 Planned
+- [x] 5.2.1 **Update the docs** - ✅ Completed (the changelog entry is left to the release)
   - *Files*: `README.md` (the flag), `docs/development.md` (code map: `repaint.py`, the vendor folder; `bin/test sheet` download size), `docs/architecture.md` (a Repaint paragraph under Character sheets, the flowchart branch, timings), the next `docs/changelog/` entry, `docs/research-sheet-color.md` (option 7 points at the spec).
 
 - [ ] 5.2.2 **Acceptance pass** - 📋 Planned
@@ -318,6 +329,7 @@ Each phase ends with `bin/test` green and the default path unchanged.
 - **Acceptance Criteria**: every spec box ticked or its gap reported.
 - **Testing Strategy**: `bin/test all`, `bin/test sheet`, `bin/audit`.
 - **Rollback Plan**: none needed; this phase changes numbers and docs.
+- **Result (2026-12-22)**: docs done. Tasks 5.1.1 to 5.1.3 and 5.2.2 each need a real run, which the owner approves one at a time. Until 5.1.1, `SHEET_REPAINT_STAGES` carries the model-alone timing from Phase 2.
 
 ## Critical Considerations
 - **Performance**: about 4 minutes more per repainted sheet, plus about 25 s to reload the shape model for the next sheet in a batch.
