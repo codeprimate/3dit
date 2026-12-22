@@ -293,6 +293,7 @@ Each phase ends with `bin/test` green and the default path unchanged.
   - A sheet with both sides passes four panels; the repainter keeps the first three (`REPAINT_MAX_REFERENCES`).
   - `repaint.map_mesh` now simplifies gently through `rig.simplify`, so the views are painted on a surface close to the body's.
   - The photo warning is given where a photo is made, so a reused photo scene warns too.
+  - First real run, at the owner's request: Grandma, `-f glb --repaint`, 9m27s end to end, rigged, 3.4 MB. The body stage took 53.9 s. `time -l` gave 18.0 GB resident, which leaves out MLX's Metal memory. Stage seconds were not read from this run; 5.1.1 still stands. The `-f html` run was not made.
 
 ## Phase 5: Measure and document - 📋 Planned
 *Incremental Goal: measured stage times and memory, the open investigations answered, docs current.*
