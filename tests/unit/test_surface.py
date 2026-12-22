@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw
 
 from threedit import constants as C
 from threedit import surface
-from threedit.contracts import Views
+from threedit.contracts import GeneratedView, GeneratedViews, Views
 
 
 def _figure():
@@ -185,3 +185,122 @@ def test_a_drawn_second_side_paints_its_own_side(views):
     assert colors[other, 1].mean() > 0.8 and colors[other, 0].mean() > 0.8
     swapped = dataclasses.replace(four, side=four.other_side, other_side=four.side)
     assert surface.register_views(points, swapped)[0] == "right"  # a wrong label is overruled
+
+
+# --- generated views (--repaint) -----------------------------------------------------------
+
+BOX_PX, BOX_SCALE = 64, 40.0  # a unit box drawn 40 px wide in the middle of a 64 px view
+# name: (mesh frame to view: x right, y up, z toward the camera)
+BOX_CAMERAS = {
+    "front": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+    "left": [[0, 0, -1], [0, 1, 0], [1, 0, 0]],
+    "back": [[-1, 0, 0], [0, 1, 0], [0, 0, -1]],
+    "right": [[0, 0, 1], [0, 1, 0], [-1, 0, 0]],
+    "top": [[1, 0, 0], [0, 0, -1], [0, 1, 0]],
+    "bottom": [[1, 0, 0], [0, 0, 1], [0, -1, 0]],
+}
+BOX_COLORS = {
+    "front": (255, 0, 0), "left": (0, 255, 0), "back": (0, 0, 255),
+    "right": (255, 255, 0), "top": (0, 255, 255), "bottom": (255, 0, 255),
+}  # fmt: skip
+BOX_FIT = surface.Fit(BOX_SCALE, (0.0, 0.0), ((BOX_PX - 1) / 2, (BOX_PX - 1) / 2))
+
+
+def _box_view(name, color, weight=1.0, right_half=None):
+    """A flat-colored view of the unit box from `name`'s camera; `right_half` recolors the
+    image's right half."""
+    rgba = np.zeros((BOX_PX, BOX_PX, 4), np.uint8)
+    lo, hi = (BOX_PX - int(BOX_SCALE)) // 2, (BOX_PX + int(BOX_SCALE)) // 2
+    rgba[lo:hi, lo:hi] = (*color, 255)
+    if right_half is not None:
+        rgba[lo:hi, BOX_PX // 2 : hi, :3] = right_half
+    return GeneratedView(name, rgba, np.array(BOX_CAMERAS[name], float), BOX_FIT, weight)
+
+
+@pytest.fixture(scope="module")
+def box():
+    mesh = trimesh.creation.box([1.0, 1.0, 1.0])
+    points, normals, _ = surface.sample(mesh, 12_000)
+    return points, normals
+
+
+def _middle_of(points, normals, direction):
+    """Points on the face toward `direction`, away from its edges."""
+    direction = np.asarray(direction, float)
+    across = np.abs(points * (1 - np.abs(direction))).max(axis=1)
+    return (normals @ direction > 0.9) & (across < 0.35)
+
+
+def test_a_rotation_camera_reads_a_panel_like_its_azimuth(views):
+    """Guards the panel path: a camera given as a rotation must not move any color or weight."""
+    mesh, v = views
+    points, normals, _ = surface.sample(mesh, 4000)
+    for azimuth, panel in ((0.0, v.front), (90.0, v.side), (180.0, v.rear)):
+        by_angle = surface.project(points, normals, panel, azimuth, None)
+        by_matrix = surface.project(points, normals, panel, surface.rotation(azimuth), None)
+        assert np.array_equal(by_angle.weight, by_matrix.weight)
+        assert np.array_equal(by_angle.rgb, by_matrix.rgb)
+
+
+def test_a_camera_overhead_sees_the_top_face_and_nothing_else(box):
+    """Guards a view from above painting the sides it only grazes, or the wrong face."""
+    points, normals = box
+    view = _box_view("top", (0, 255, 255))
+    seen = surface.project(points, normals, view.rgba, view.rotation, view.fit, height=1.0)
+    assert (seen.weight[_middle_of(points, normals, (0, 1, 0))] > 0.5).all()
+    assert (seen.weight[normals[:, 1] < 0.9] == 0).all()
+
+
+def test_a_view_from_above_trusts_its_edge_as_an_upright_view_does(box):
+    """Without the figure's height a top view would size its erosion by the figure's depth."""
+    points, normals = box
+    weights = {}
+    for name in ("front", "top"):
+        view = _box_view(name, (9, 9, 9))
+        proj = surface.project(points, normals, view.rgba, view.rotation, view.fit, height=1.0)
+        weights[name] = np.sort(proj.weight[proj.weight > 0])
+    assert len(weights["top"]) == pytest.approx(len(weights["front"]), rel=0.03)
+    assert weights["top"].mean() == pytest.approx(weights["front"].mean(), rel=0.02)
+
+
+def test_six_generated_views_paint_each_face_its_own_color(box):
+    """Guards a generated view landing on the wrong face, mirrored or upside down."""
+    points, normals = box
+    made = GeneratedViews(tuple(_box_view(n, c) for n, c in BOX_COLORS.items()))
+    colors = surface.color_points(points, normals, made)
+    for name, color in BOX_COLORS.items():
+        face = _middle_of(points, normals, BOX_CAMERAS[name][2])
+        assert face.sum() > 300 and np.allclose(colors[face], np.array(color) / 255), name
+
+
+def test_a_generated_view_is_not_mirrored_or_flipped(box):
+    """A two-colored view must put each half on its own side of the face."""
+    points, normals = box
+    made = GeneratedViews((_box_view("left", (0, 255, 0), right_half=(255, 0, 0)),))
+    colors = surface.color_points(points, normals, made)
+    face = _middle_of(points, normals, (1, 0, 0))
+    # seen from +X, the image's right is the mesh's -Z
+    assert np.allclose(colors[face & (points[:, 2] < -0.05)], (1, 0, 0))
+    assert np.allclose(colors[face & (points[:, 2] > 0.05)], (0, 1, 0))
+
+
+def test_the_heavier_generated_view_wins_by_its_weight(box):
+    """Guards the view weights being dropped, which would blend the front with the rest evenly."""
+    points, normals = box
+    made = GeneratedViews(
+        (_box_view("front", (255, 0, 0), 1.0), _box_view("front", (0, 0, 255), 0.5))
+    )
+    colors = surface.color_points(points, normals, made)
+    face = _middle_of(points, normals, (0, 0, 1))
+    assert np.allclose(colors[face], (1 / 1.5, 0, 0.5 / 1.5))
+
+
+def test_a_point_no_generated_view_sees_takes_its_own_parts_color(box):
+    """Guards holes or black where the six views miss: the fill must stay within the part."""
+    points, normals = box
+    made = GeneratedViews((_box_view("front", (255, 0, 0), right_half=(0, 0, 255)),))
+    parts = (points[:, 0] > 0).astype(int)
+    colors = surface.color_points(points, normals, made, parts=parts)
+    back = _middle_of(points, normals, (0, 0, -1))
+    assert np.allclose(colors[back & (points[:, 0] < -0.05)], (1, 0, 0), atol=0.02)
+    assert np.allclose(colors[back & (points[:, 0] > 0.05)], (0, 0, 1), atol=0.02)

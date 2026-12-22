@@ -485,3 +485,6 @@ REPAINT_MODE = "hunyuanpaintpbr"  # the pipeline upstream's training config name
 # MLX keeps freed buffers for reuse: uncapped, the cache grows to about 21 GB beside 10 GB of
 # live arrays over the denoising loop. Upstream's cap, measured no slower there.
 REPAINT_CACHE_LIMIT_BYTES = 2 << 30
+# Coloring from generated views (surface.py): facing⁴, where a panel takes facing², so a
+# view seen at a slant gives way sooner to the one that sees the point squarely.
+REPAINT_FACING_POWER = 4.0

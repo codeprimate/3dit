@@ -203,3 +203,26 @@ def test_each_view_shows_the_side_its_name_says(tmp_path):
         assert np.allclose(toward[name], direction, atol=1e-6), name
     upright = [v for v in made.views if v.name in ("front", "left", "back", "right")]
     assert all(np.allclose(v.rotation[1], (0, 1, 0), atol=1e-6) for v in upright)
+
+
+@gpu
+def test_points_colored_from_position_maps_take_their_own_position(tmp_path):
+    """The projector and the paint cameras must agree end to end, or paint slides on the mesh."""
+    from threedit import surface
+
+    mesh = _tripod()
+    made = _repainter(tmp_path, StubNet()).views(mesh, [_panel(40, 100)])
+    points, normals, _ = surface.sample(mesh, 20_000)
+    colors = surface.linear_to_srgb(surface.color_points(points, normals, made))
+    # A position map's color is 0.5 minus the point in the renderer's frame, a fixed scale
+    # of mesh (-x, z, -y): so red rises with x, green falls with z, blue rises with y.
+    design = np.c_[points, np.ones(len(points))]
+    fitted, *_ = np.linalg.lstsq(design, colors, rcond=None)
+    step = fitted[0, 0]
+    assert step > 0.3
+    assert np.allclose(fitted[:3].T, step * np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]]), atol=0.02)
+    off = np.abs(design @ fitted - colors).max(axis=1)
+    # A point a view sees squarely is its own position to a color step; the rest (hidden in
+    # a corner, or seen at a slant) lean on their neighbors and sit a little off.
+    assert np.median(off) < 1 / 255
+    assert (off < 3 / 255).mean() > 0.85

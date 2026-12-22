@@ -16,7 +16,7 @@ import numpy as np
 
 from threedit import constants as C
 from threedit import hand
-from threedit.contracts import OPPOSITE, SideLabel, Views
+from threedit.contracts import OPPOSITE, GeneratedViews, SideLabel, Views
 from threedit.rig import BODY
 
 if TYPE_CHECKING:
@@ -312,23 +312,30 @@ def project(
     points: np.ndarray,
     normals: np.ndarray,
     rgba: np.ndarray,
-    azimuth: float,
+    camera: float | np.ndarray,
     f: Fit | None,
     warp: RowWarp | None = None,
     lookup: LookupWarp | None = None,
     refused: Sequence[Refusal] = (),
+    height: float | None = None,
+    power: float = C.SHEET_FACING_POWER,
 ) -> Projection:
-    """Look up each point in a panel (uint8 RGBA) from a camera at `azimuth`, through the 2D
-    fit `f` (else a bounding-box fit). Hidden points, points outside the eroded mask and
-    points turned away get no weight; trust fades in from the mask's edge. A `lookup` moves
-    where each point reads the panel; which points are hidden stays the surface's own.
+    """Look up each point in a panel (uint8 RGBA) from `camera`, an azimuth in degrees or a
+    (3, 3) world-to-view rotation, through the 2D fit `f` (else a bounding-box fit). Hidden
+    points, points outside the eroded mask and points turned away get no weight; trust fades
+    in from the mask's edge. A `lookup` moves where each point reads the panel; which points
+    are hidden stays the surface's own.
+
+    `height` is the figure's height, which sizes the depth tolerance, the erosion and the
+    edge ramp: an upright view measures it itself, a view from above or below must be told.
+    `power` is the exponent on how squarely a point faces the camera.
 
     Each of `refused` is a panel-shaped mask (hand.py: the hand or arm a sheet draws) and the
     points that may read it: any other that does gets no weight from this panel at all."""
     from scipy import ndimage
 
     img = rgba.astype(np.float32) / 255
-    R = rotation(azimuth)
+    R = rotation(camera) if np.ndim(camera) == 0 else np.asarray(camera, dtype=float)
     p = points @ R.T  # larger z is nearer this view's camera
     h, w = img.shape[:2]
     alpha = img[..., 3] > 0.5
@@ -344,7 +351,8 @@ def project(
     cells = np.where(inside, (vi // cell) * gw + ui // cell, 0)
     zbuf = np.full((h // cell + 1) * gw, -np.inf)
     np.maximum.at(zbuf, cells[inside], p[inside, 2])
-    height = p[:, 1].max() - p[:, 1].min()
+    if height is None:
+        height = p[:, 1].max() - p[:, 1].min()
     visible = inside & (p[:, 2] >= zbuf[cells] - 0.01 * height)
     # Erode the mask (AI panels often carry a pale halo at the figure's edge), then let
     # trust grow with the distance from it.
@@ -358,7 +366,7 @@ def project(
     uc, vc = np.clip(ui, 0, w - 1), np.clip(vi, 0, h - 1)
     facing = np.clip(normals @ (R.T @ np.array([0, 0, 1.0])), 0, None)
     ok = visible & core[vc, uc] & (facing > 0.05)
-    weight = facing**C.SHEET_FACING_POWER * inner[vc, uc] * ok
+    weight = facing**power * inner[vc, uc] * ok
     for region, allowed in refused:
         weight = np.where(region[vc, uc] & ~allowed, 0.0, weight)
     return Projection(srgb_to_linear(img[vc, uc, :3].astype(np.float64)), weight)
@@ -367,8 +375,8 @@ def project(
 def color_points(
     points: np.ndarray,
     normals: np.ndarray,
-    views: Views,
-    side: SideLabel,
+    views: Views | GeneratedViews,
+    side: SideLabel | None = None,
     cameras: dict[str, Registration] | None = None,
     without: str | None = None,
     hands: Hands | None = None,
@@ -383,7 +391,15 @@ def color_points(
     mirror, if any, with it), so the score can ask how well the rest predict it. `hands` is
     hand.py's drawn hands: a point that is not a hand may not read one. `parts` is
     each point's part, an arm's index or rig.BODY for the rest: a point no view sees takes
-    its color from its own part only, and only an arm may read `arms`, hand.arm_regions'."""
+    its color from its own part only, and only an arm may read `arms`, hand.arm_regions'.
+
+    Generated views (--repaint) carry their own cameras and weights: `side` and the
+    arguments after it, but `parts`, do not apply to them."""
+    if isinstance(views, GeneratedViews):
+        acc, wsum = _blend_generated(points, normals, views)
+        return _filled(points, normals, acc, wsum, parts)
+    if side is None:
+        raise ValueError("a sheet's panels need the side their side view faces")
     if hands is not None and len(hands.points) != len(points):
         raise ValueError(f"hands read {len(hands.points)} points, not {len(points)}")
     acc = np.zeros((len(points), 3))
@@ -422,7 +438,43 @@ def color_points(
         fill = np.clip(1.0 - wsum / C.SHEET_MIRROR_FADE, 0.0, 1.0) * mirror.weight
         acc += fill[:, None] * mirror.rgb
         wsum += fill
+    return _filled(points, normals, acc, wsum, parts)
 
+
+def _blend_generated(
+    points: np.ndarray, normals: np.ndarray, views: GeneratedViews
+) -> tuple[np.ndarray, np.ndarray]:
+    """(weighted color sum, weight sum) per point from generated views: each view's say is
+    its own weight times how squarely it sees the point, sharper than a panel's so the
+    front view owns the face."""
+    acc = np.zeros((len(points), 3))
+    wsum = np.zeros(len(points))
+    height = float(points[:, 1].max() - points[:, 1].min())  # the mesh stands on +Y
+    for view in views.views:
+        proj = project(
+            points,
+            normals,
+            view.rgba,
+            view.rotation,
+            view.fit,
+            height=height,
+            power=C.REPAINT_FACING_POWER,
+        )
+        weight = view.weight * proj.weight
+        acc += weight[:, None] * proj.rgb
+        wsum += weight
+    return acc, wsum
+
+
+def _filled(
+    points: np.ndarray,
+    normals: np.ndarray,
+    acc: np.ndarray,
+    wsum: np.ndarray,
+    parts: np.ndarray | None,
+) -> np.ndarray:
+    """Linear RGB per point from the views' weighted sums: the blend where the views are
+    sure, the part's own nearby color where they are not."""
     trust = C.SHEET_FILL_TRUST
     known = wsum >= trust
     colors = np.zeros((len(points), 3))
@@ -597,13 +649,19 @@ def place(points: np.ndarray, normals: np.ndarray, colors: np.ndarray, spacing: 
     )
 
 
-def build(mesh: trimesh.Trimesh, views: Views) -> tuple[Placed, SideLabel, dict[str, Registration]]:
+def build(
+    mesh: trimesh.Trimesh, views: Views, generated: GeneratedViews | None = None
+) -> tuple[Placed, SideLabel, dict[str, Registration]]:
     """The scene's Gaussians, which side the side view turned out to show, and each panel's
-    registered camera (color_points with them colors any other point of the surface)."""
+    registered camera (color_points with them colors any other point of the surface).
+    With `generated` (--repaint) the colors come from those views, not the panels."""
     points, normals, spacing = sample(mesh, C.SHEET_POINTS)
     side, cameras = register_surface(points, views)
-    hands = hand.build(points, views, side, cameras)
-    colors = color_points(points, normals, views, side, cameras, hands=hands)
+    if generated is not None:
+        colors = color_points(points, normals, generated)
+    else:
+        hands = hand.build(points, views, side, cameras)
+        colors = color_points(points, normals, views, side, cameras, hands=hands)
     return place(points, normals, colors, spacing), side, cameras
 
 
