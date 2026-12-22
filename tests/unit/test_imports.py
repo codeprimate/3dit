@@ -30,15 +30,36 @@ HEAVY_MODULES = [
     "onnxruntime",
     "skimage",
     "trimesh",
+    "mlx",
+    "mlx_arsenal",
     "threedit.vendor",
 ]
+PAINT_MODULES = [
+    "threedit.vendor.hy3dpaint_mlx",
+    "threedit.vendor.hy3dpaint_mlx.hunyuanpaintpbr_mlx",
+    "threedit.vendor.hy3dpaint_mlx.utils.multiview_utils_mlx",
+    "threedit.vendor.hy3dpaint_mlx.DifferentiableRenderer.mesh_render_mlx",
+]
+PAINT_FORBIDDEN = ["huggingface_hub", "omegaconf", "cv2", "torch"]
 
 
 def test_cli_path_imports_no_torch():
+    """A heavy import on the CLI path slows --help and breaks the fake-based tests."""
     code = (
         "import sys\n"
         + "".join(f"import {m}\n" for m in LIGHT_MODULES)
         + f"print(sorted(m for m in {HEAVY_MODULES!r} if m in sys.modules))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]"
+
+
+def test_vendored_paint_model_imports_no_hub_or_torch():
+    """The vendored paint model must not pull in the hub, the port's cut deps, or torch."""
+    code = (
+        "import sys\n"
+        + "".join(f"import {m}\n" for m in PAINT_MODULES)
+        + f"print(sorted(m for m in {PAINT_FORBIDDEN!r} if m in sys.modules))"
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "[]"

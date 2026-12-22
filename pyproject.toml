@@ -36,6 +36,11 @@ dependencies = [
     "shapely>=2.2.0",
     "fast-simplification>=0.2.0",
     "xatlas>=0.0.11",
+    # Repaint: Hunyuan3D-Paint 2.1, MLX port (vendored code). Pinned exactly:
+    # `uv tool install` ignores uv.lock, and mlx-arsenal (the Metal rasterizer)
+    # is a young package by the port's author.
+    "mlx==0.33.0",
+    "mlx-arsenal==0.21.0",
 ]
 
 [project.scripts]
@@ -76,7 +81,7 @@ select = ["E", "F", "I", "B", "UP", "S", "PTH"]
 testpaths = ["tests"]
 addopts = "-m 'not gpu and not ops and not sheet'"
 markers = [
-    "gpu: needs MPS and the SHARP model",
+    "gpu: needs the GPU (MPS or Metal); most need the SHARP model too",
     "ops: slow environment checks",
     "sheet: character-sheet models on MPS; downloads them on first run (bin/test sheet)",
 ]
