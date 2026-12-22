@@ -112,3 +112,12 @@ def test_help_version_models_and_usage_errors_import_no_torch(tmp_path):
         [sys.executable, "-c", code], capture_output=True, text=True, check=True, env=env
     )
     assert out.stdout.strip().endswith("[0, 0, 0, 2] []")
+
+
+def test_repaint_is_off_unless_asked_and_refuses_a_forced_photo():
+    """Guards a five-minute repaint nobody asked for, or the flag silently dropped by --as photo."""
+    assert cli.parse_args(["a.png"])[0].repaint is False
+    assert cli.parse_args(["a.png", "--repaint", "-f", "glb"])[0].repaint is True
+    with pytest.raises(UsageError, match="drop --as photo or --repaint"):
+        cli.parse_args(["a.png", "--repaint", "--as", "photo"])
+    assert "--repaint" in cli.parse_args(["--help"])[1]

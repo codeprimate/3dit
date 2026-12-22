@@ -45,6 +45,7 @@ class Options:
     verbose: bool = False
     as_kind: SceneKind | None = None  # --as: skip detection
     size: BodySize = C.BODY_SIZE_DEFAULT  # --size: a glb body's faces and atlas
+    repaint: bool = False  # --repaint: a sheet colored from generated views, not its panels
 
 
 @dataclass(frozen=True)

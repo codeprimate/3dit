@@ -130,3 +130,30 @@ def test_glb_usage_errors_say_what_to_change(cli, args, message):
     r = cli.run(*[cli.work / a if a.startswith("hero") else a for a in args], "-f", "glb")
     assert r.code == 2
     assert message in r.err
+
+
+def test_repainted_glb_keeps_the_body_and_wears_the_painted_views(cli):
+    """Guards a repainted body that breaks the contract, changes shape, or keeps panel colors."""
+    import numpy as np
+    from body_contract import image_bytes
+    from fakes import REPAINT_COLORS
+    from PIL import Image
+
+    for kind in C.TOOL_MODELS["repaint"]:
+        cli.models[kind].path.write_bytes(b"\0")
+    src = cli.image("hero.png", "sheet_basic.png")
+    assert cli.run(src, "-f", "glb").code == 0
+    plain_doc, plain_binary = parse((cli.work / "hero.glb").read_bytes())
+    r = cli.run(src, "-f", "glb", "--repaint", "--force")
+    assert r.code == 0, r.err
+    data = (cli.work / "hero.glb").read_bytes()
+    assert check(data) == []
+    doc, binary = parse(data)
+    assert doc["accessors"] == plain_doc["accessors"] and doc["skins"] == plain_doc["skins"]
+    texture = Image.open(io.BytesIO(image_bytes(doc, binary, doc["textures"][0]["source"])))
+    pixels = np.asarray(texture.convert("RGB")).reshape(-1, 3).astype(int)
+    near = lambda color: (np.abs(pixels - color).max(axis=1) < 25).mean()  # noqa: E731
+    assert near(REPAINT_COLORS["front"]) > 0.1 and near(REPAINT_COLORS["back"]) > 0.05
+    plain = Image.open(io.BytesIO(image_bytes(plain_doc, plain_binary, 0))).convert("RGB")
+    pixels = np.asarray(plain).reshape(-1, 3).astype(int)
+    assert near(REPAINT_COLORS["front"]) < 0.01

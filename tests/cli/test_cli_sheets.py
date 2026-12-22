@@ -395,3 +395,110 @@ def test_a_missing_paint_file_fails_with_the_fix_and_names_the_file(cli):
     assert "downloading paint decoder, 167 MB (first --repaint only)" in err.getvalue()
     with pytest.raises(JobError, match="could not download the model"):  # not retried
         state.get_tool("repaint", "hero.png")
+
+
+# --- --repaint -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def paint(cli):
+    """The paint model's three files are present: nothing downloads."""
+    for kind in C.TOOL_MODELS["repaint"]:
+        cli.models[kind].path.write_bytes(b"\0")
+    return cli.sheet_tools["repaint"]
+
+
+def test_repaint_colors_the_scene_from_the_paint_models_views(cli, paint, monkeypatch):
+    """Guards --repaint that still colors from the panels, or paints with the shape model loaded."""
+    from fakes import REPAINT_COLORS
+
+    from threedit import surface
+
+    colored = []
+    real_build = surface.build
+
+    def build(mesh, views, generated=None):
+        colored.append(generated)
+        made = real_build(mesh, views, generated)
+        colored.append(made[0])
+        return made
+
+    monkeypatch.setattr(surface, "build", build)
+    shape = cli.sheet_tools["shape"]
+    real_views = paint.views
+    paint.views = lambda *a, **k: paint.loaded_beside.append(shape.released) or real_views(*a, **k)
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"), "--repaint")
+    assert r.code == 0, r.err
+    assert cli.files() == {"hero.png", "hero.ply", "hero.html"}
+    assert "sheet · repainted" in r.err
+    assert paint.loaded_beside == [1]  # the shape model had left before the paint model ran
+    assert len(paint.calls) == 1 and len(paint.calls[0][1]) == 3  # front, side, rear
+    assert paint.released == 1  # and it left in turn, before the upscaler's work
+    up, generated, placed = cli.sheet_tools["upscale"], *colored
+    assert len(up.calls) == 6 and generated.views[0].rgba.shape[0] == paint.px * up.scale
+    # The figure's front is the front view's color, not the sheet's.
+    front = placed.mesh_normals()[:, 2] > 0.95
+    seen = surface.linear_to_srgb(placed.colors[front]).mean(axis=0) * 255
+    assert np.abs(seen - REPAINT_COLORS["front"]).max() < 12
+
+
+def test_the_paint_model_is_never_built_without_the_flag(cli, paint):
+    """Guards 30 GB loaded for a sheet nobody asked to repaint."""
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"))
+    assert r.code == 0, r.err
+    assert "repaint" not in cli.sheet_factory_calls and paint.calls == []
+
+
+def test_a_repainted_scene_and_a_panel_scene_are_not_reused_for_each_other(cli, paint):
+    """Guards a page showing panel colors under --repaint, or repainted ones without it."""
+    src = cli.image("hero.png", "sheet_basic.png")
+    assert cli.run(src).code == 0
+    r = cli.run(src, "--repaint", "--force")
+    assert r.code == 0 and "sheet replaced · repainted" in r.err and len(paint.calls) == 1
+    r = cli.run(src, "--repaint", "--force")
+    assert r.code == 0 and "sheet reused" in r.err and len(paint.calls) == 1
+    r = cli.run(src, "--force")
+    assert r.code == 0 and "sheet replaced · side faces" in r.err
+
+
+def test_repaint_plan_shows_the_paint_rows(cli, paint, monkeypatch):
+    """Guards five silent minutes: the paint model and its views each have a plan row."""
+    import io
+
+    from threedit import cli as cli_module
+    from threedit import progress
+
+    drawn: list[progress.Reporter] = []
+
+    def tty_reporter(*_args, **_kwargs):
+        rep = progress.Reporter(io.StringIO(), True, True, 0, out=io.StringIO())
+        rep.columns = lambda: 200
+        drawn.append(rep)
+        return rep
+
+    monkeypatch.setattr(cli_module, "Reporter", tty_reporter)
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"), "--repaint")
+    assert r.code == 0, r.err
+    block = "".join(rep.stream.getvalue() for rep in drawn)
+    for label in ("load paint model", "repaint", "6 views · 2x", "from six painted views"):
+        assert label in block
+    assert "upscale panels" not in block
+
+
+def test_a_failing_paint_model_fails_the_job_and_saves_no_scene(cli, paint):
+    """Guards a half-made .ply, or the paint model left loaded, after a failed repaint."""
+    from threedit.contracts import JobError
+
+    paint.error = JobError("not enough memory; close other apps, or run without --repaint")
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"), "--repaint")
+    assert r.code == 1
+    assert "close other apps, or run without --repaint" in r.err
+    assert cli.files() == {"hero.png"} and paint.released >= 1
+
+
+def test_repaint_on_a_photo_warns_once_and_makes_the_photo(cli, paint):
+    """Guards --repaint failing a photo in a mixed batch, or passing over it without a word."""
+    r = cli.run(cli.image("photo.png"), "--repaint")
+    assert r.code == 0, r.err
+    assert r.err.count("--repaint ignored: this image is a photo") == 1
+    assert paint.calls == [] and "photo.html" in cli.files()

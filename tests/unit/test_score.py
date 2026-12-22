@@ -147,3 +147,6 @@ def test_check_scene_refuses_what_it_cannot_score(tmp_path):
         score.check_scene(ply, img)
     _ply(ply, scene.sheet_key(img.sha256, 1))  # older coloring, same surface
     score.check_scene(ply, img)
+    _ply(ply, scene.sheet_key(img.sha256, paint=C.PAINT_MODEL_ID))
+    with pytest.raises(JobError, match="is repainted.*without --repaint"):
+        score.check_scene(ply, img)

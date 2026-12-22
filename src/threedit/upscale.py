@@ -15,7 +15,7 @@ import numpy as np
 from PIL import Image
 
 from threedit import constants as C
-from threedit.contracts import Landmarks, Upscaler, Views
+from threedit.contracts import GeneratedViews, Landmarks, Upscaler, Views
 from threedit.models import ModelCache, ModelError
 
 DAMAGED_MODEL = "upscaler model file is damaged; run 3dit models refresh"
@@ -46,6 +46,22 @@ def upscale_views(views: Views, upscaler: Upscaler) -> Views:
         other_side=None if views.other_side is None else upscale_panel(views.other_side, upscaler),
         other_marks=_scaled(views.other_marks, s),
     )
+
+
+def upscale_generated(made: GeneratedViews, upscaler: Upscaler) -> GeneratedViews:
+    """The same generated views at the upscaler's scale, each camera's fit moved with its
+    pixels: pixel i becomes the s pixels centered on s * i + (s - 1) / 2."""
+    s = upscaler.scale
+    views = []
+    for view in made.views:
+        cx, cy = view.fit.panel_center
+        fit = dataclasses.replace(
+            view.fit,
+            scale=view.fit.scale * s,
+            panel_center=(s * cx + (s - 1) / 2, s * cy + (s - 1) / 2),
+        )
+        views.append(dataclasses.replace(view, rgba=upscale_panel(view.rgba, upscaler), fit=fit))
+    return GeneratedViews(tuple(views))
 
 
 def load_model(path: Path, device: str):

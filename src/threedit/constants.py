@@ -189,6 +189,15 @@ SHEET_STAGES = (
     ("color", "color", 8.0),
     ("rig", "rig", 10.0),
 )
+# The same under --repaint: the paint model and its six views stand where the panels'
+# upscale did. Seconds from the Grandma run on the M1 Max: 15 steps at about 19 s each.
+SHEET_REPAINT_STAGES = (
+    *SHEET_STAGES[:4],
+    ("paint_model", "load paint model", 10.0),
+    ("repaint", "repaint", 300.0),
+    ("color", "color", 15.0),
+    ("rig", "rig", 10.0),
+)
 SHEET_OUTPUT_STAGES = {
     "html": (("page", "write page", 6.0),),
     "video": (("video", "render video", 6.0),),

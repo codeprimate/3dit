@@ -182,3 +182,17 @@ def test_no_rig_and_unknown_rig_formats_read_as_none(tmp_path, monkeypatch):
     save_scene(_random_scene(), "k", path, kind="sheet", rig=_rig(1000))
     monkeypatch.setattr(C, "RIG_FORMAT", 1)
     assert read_rig(path) is None
+
+
+def test_a_repainted_sheet_has_its_own_key_and_the_panel_key_never_moves(monkeypatch):
+    """Guards every saved sheet orphaned by a key change, or a repainted scene reused as panels."""
+    import hashlib
+
+    from threedit.scene import sheet_key
+
+    text = f"sheet|{SHA}|{C.SHAPE_MODEL_ID}|{C.SHEET_PIPELINE_VERSION}|{C.SCENE_FORMAT}"
+    assert sheet_key(SHA) == hashlib.sha256(text.encode()).hexdigest()
+    painted = sheet_key(SHA, paint=C.PAINT_MODEL_ID)
+    assert painted != sheet_key(SHA)
+    monkeypatch.setattr(C, "PAINT_MODEL_ID", "another-paint-model")
+    assert sheet_key(SHA, paint=C.PAINT_MODEL_ID) != painted

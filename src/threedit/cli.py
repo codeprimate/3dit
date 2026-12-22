@@ -28,6 +28,7 @@ from threedit.contracts import (
     BodySize,
     Classifier,
     FocalEstimate,
+    GeneratedViews,
     Job,
     JobError,
     Landmarks,
@@ -108,6 +109,9 @@ Options
   --size SIZE         glb only: the model's faces and texture [l]
                         s 8k, m 20k: 1024 px      l 40k: 2048 px
                         xl 100k, full 500k: 2048 px, past Pusherbot's 50k cap
+  --repaint           sheets only: color the figure from six views a paint model draws
+                      of it, not from the panels (about 5 minutes more, about 30 GB
+                      of memory; the first use downloads 6.4 GB)
   --force             replace existing outputs
   --verbose           debug logs and tracebacks
   --version, -h, --help
@@ -136,6 +140,8 @@ GLB_NEEDS_SHEET = "-f glb needs a character sheet; this image is a photo"
 GLB_NOT_RIGGED = "not rigged ({reason}); -f glb needs a rigged sheet"
 SIZE_NEEDS_GLB = "--size needs -f glb; it sets the model's faces and texture"
 SIZE_UNKNOWN = f"--size must be one of {', '.join(C.BODY_SIZES)}"
+REPAINT_NEEDS_SHEET = "--repaint paints character sheets; drop --as photo or --repaint"
+REPAINT_PHOTO = "--repaint ignored: this image is a photo, not a character sheet"
 KTX2_MISSING = "basisu not found: JPEG texture only; brew install basis_universal for KTX2"
 
 
@@ -169,6 +175,7 @@ def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
     parser.add_argument("-o", "--output", type=Path, default=None)
     parser.add_argument("--as", dest="as_kind", default=None)
     parser.add_argument("--size", default=None)
+    parser.add_argument("--repaint", action="store_true")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--version", action="store_true")
@@ -202,12 +209,15 @@ def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
         if ns.size.lower() not in C.BODY_SIZES:
             raise UsageError(SIZE_UNKNOWN)
         opts["size"] = ns.size.lower()
+    if ns.repaint and opts.get("as_kind") == "photo":
+        raise UsageError(REPAINT_NEEDS_SHEET)
     return Options(
         inputs=ns.images,
         output=ns.output,
         format=fmt,
         force=ns.force,
         verbose=ns.verbose,
+        repaint=ns.repaint,
         **opts,
     ), None
 
@@ -335,6 +345,15 @@ class _Run:
             del shape
             _empty_gpu()
 
+    def unload_repaint(self) -> None:
+        """The paint model is the largest thing a run loads: it leaves as soon as its views
+        are in hand, so the upscaler and the next sheet's shape model have room."""
+        repainter = self.tools.pop("repaint", None)
+        if repainter is not None:
+            repainter.release()
+            del repainter
+            _empty_gpu()
+
     def get_renderer(self) -> Renderer:
         if self.renderer is None:
             self.renderer = self.renderer_factory()
@@ -396,7 +415,7 @@ class _Run:
         # -f glb needs the mesh, which the .ply does not keep: the sheet is built again
         renew = (opts.format == "ply" and opts.force) or opts.format == "glb"
         if opts.as_kind != "photo":
-            key = scene.sheet_key(img.sha256)
+            key = scene.sheet_key(img.sha256, paint=self.paint_id())
             if existing == key and not renew:
                 try:
                     return scene.load_scene(job.ply_path), "sheet reused", "sheet"
@@ -411,6 +430,8 @@ class _Run:
                     return (*made, "sheet")
         if opts.format == "glb":
             raise JobError(GLB_NEEDS_SHEET + (f" ({self.photo_note})" if self.photo_note else ""))
+        if opts.repaint:
+            self.rep.warn(name, REPAINT_PHOTO)
         the_scene, note = self.scene_for(job, name, img, focal)
         if self.photo_note:
             note += f" · {self.photo_note}"
@@ -481,7 +502,12 @@ class _Run:
 
     def sheet_stages(self) -> list[tuple[str, str, float]]:
         """The sheet pipeline's stages for this run's format, with typical seconds."""
-        return [*C.SHEET_STAGES, *self.output_stages()]
+        stages = C.SHEET_REPAINT_STAGES if self.options.repaint else C.SHEET_STAGES
+        return [*stages, *self.output_stages()]
+
+    def paint_id(self) -> str | None:
+        """The paint model's id under --repaint: a repainted scene has its own key."""
+        return C.PAINT_MODEL_ID if self.options.repaint else None
 
     def sheet_for(
         self, job: Job, name: str, views: Views, extras: int, existing: object, img_sha: str
@@ -510,24 +536,32 @@ class _Run:
 
         mesh = shaper.predict(views, on_step)  # type: ignore[union-attr]
         pipe.done()
-        pipe.start("upscale")
-        upscaler: Upscaler = self.get_tool("upscale", name)  # type: ignore[assignment]
-        try:
-            sharp_views = upscale.upscale_views(views, upscaler)  # only coloring sees these
-        finally:
-            upscaler.release()
-        pipe.done(f"{upscaler.scale}x")
-        pipe.start("color")
-        placed, side, cameras = surface.build(mesh, sharp_views)
-        log.debug("%s: side view faces %s", name, side)
         both = views.other_side is not None
-        pipe.done("from four views" if both else f"side view faces {side}")
+        generated = None
+        if self.options.repaint:
+            generated = self.repaint_views(name, mesh, views, pipe)
+            pipe.start("color")
+            placed, side, cameras = surface.build(mesh, views, generated)
+            pipe.done("from six painted views")
+        else:
+            pipe.start("upscale")
+            upscaler: Upscaler = self.get_tool("upscale", name)  # type: ignore[assignment]
+            try:
+                sharp_views = upscale.upscale_views(views, upscaler)  # only coloring sees these
+            finally:
+                upscaler.release()
+            pipe.done(f"{upscaler.scale}x")
+            pipe.start("color")
+            placed, side, cameras = surface.build(mesh, sharp_views)
+            pipe.done("from four views" if both else f"side view faces {side}")
+            views = sharp_views
+        log.debug("%s: side view faces %s", name, side)
         pipe.start("rig")
         the_rig, why = self.rig_for(name, mesh, placed)
-        self.made = _Made(mesh, placed, the_rig, why, sharp_views, side, cameras)
+        self.made = _Made(mesh, placed, the_rig, why, views, side, cameras, generated)
         the_scene = surface.to_scene(placed)
         rep.step(name, "saving scene")
-        key = scene.sheet_key(img_sha)
+        key = scene.sheet_key(img_sha, paint=self.paint_id())
         scene.save_scene(the_scene, key, job.ply_path, kind="sheet", rig=the_rig)
         pipe.done("rigged" if the_rig is not None else "not rigged")
         out = self.output_stages()
@@ -537,7 +571,43 @@ class _Run:
         ignored = f" · {extras} extra{'s' if extras != 1 else ''} ignored" if extras else ""
         rigged = " · rigged" if the_rig is not None else ""
         sides = "both sides" if both else f"side faces {side}"
+        if generated is not None:
+            sides = "repainted"
         return the_scene, f"{what} · {sides}{rigged}{ignored}"
+
+    def repaint_views(
+        self, name: str, mesh: trimesh.Trimesh, views: Views, pipe: Pipeline
+    ) -> GeneratedViews:
+        """--repaint: six views of `mesh` painted to match the sheet's panels, upscaled.
+
+        One large model at a time: the shape model leaves before the paint model loads, and
+        the paint model leaves before the upscaler does its work."""
+        from threedit import upscale
+
+        rep = self.rep
+        self.unload_shape()
+        pipe.start("paint_model")
+        present = all(self.models[k].path.is_file() for k in C.TOOL_MODELS["repaint"])
+        repainter: Repainter = self.get_tool("repaint", name)  # type: ignore[assignment]
+        pipe.done("" if present else "downloaded")
+        pipe.start("repaint")
+        panels = [views.front, views.side, views.rear]
+        if views.other_side is not None:
+            panels.append(views.other_side)
+        try:
+            made = repainter.views(
+                mesh, panels, lambda done, total: rep.progress(name, "repainting", done, total)
+            )
+        finally:
+            self.unload_repaint()
+        upscaler: Upscaler = self.get_tool("upscale", name)  # type: ignore[assignment]
+        rep.step(name, "upscaling views")
+        try:
+            sharp = upscale.upscale_generated(made, upscaler)
+        finally:
+            upscaler.release()
+        pipe.done(f"{len(sharp.views)} views · {upscaler.scale}x")
+        return sharp
 
     def rig_for(self, name: str, mesh: trimesh.Trimesh, placed: Placed) -> tuple[Rig | None, str]:
         """The figure's rig, or None and the quality gate's reason (logged for --verbose).
@@ -626,9 +696,15 @@ class _Run:
         placed = made.placed
 
         joints = placed.to_mesh(made.rig.joints.astype(float))
-        arms = hand.arm_regions(made.views, made.side, rig.arm_share(made.mesh, joints))
+        arms = None
+        if made.generated is None:
+            share = rig.arm_share(made.mesh, joints)
+            arms = hand.arm_regions(made.views, made.side, share)
 
         def paint(points: np.ndarray, normals: np.ndarray, parts: np.ndarray) -> np.ndarray:
+            if made.generated is not None:  # --repaint: no panels, so no hands or arm regions
+                colors = surface.color_points(points, normals, made.generated, parts=parts)
+                return surface.linear_to_srgb(colors)
             # The texels are their own points, so the hands are read for them, not the surface's.
             hands = hand.build(points, made.views, made.side, made.cameras)
             colors = surface.color_points(
@@ -719,9 +795,10 @@ class _Made:
     placed: Placed
     rig: Rig | None
     why: str  # the rig gate's reason when rig is None
-    views: Views  # the upscaled panels the scene was colored from
+    views: Views  # the panels the scene was colored from, upscaled (as drawn under --repaint)
     side: SideLabel
     cameras: dict[str, Registration]
+    generated: GeneratedViews | None = None  # --repaint: the views that color it instead
 
 
 def amount_of(kind: str) -> str:

@@ -14,7 +14,15 @@ import numpy as np
 import torch
 from sharp.utils.gaussians import Gaussians3D, SceneMetaData
 
-from threedit.contracts import FocalEstimate, RenderPlan, Scene, SourceImage, Views
+from threedit.contracts import (
+    FocalEstimate,
+    GeneratedView,
+    GeneratedViews,
+    RenderPlan,
+    Scene,
+    SourceImage,
+    Views,
+)
 from threedit.models import ModelCache, registry
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -236,6 +244,58 @@ class FakeShapePredictor:
         self.released += 1
 
 
+REPAINT_COLORS = {  # FakeRepainter's views: one flat color each
+    "front": (220, 40, 40), "left": (40, 200, 60), "back": (50, 70, 210),
+    "right": (210, 200, 40), "top": (40, 200, 200), "bottom": (200, 50, 200),
+}  # fmt: skip
+
+
+class FakeRepainter:
+    """Six flat-colored views of any mesh, each with a true camera: x right, y up, z toward
+    the viewer. `error` is raised instead; `steps` drives the progress callback."""
+
+    CAMERAS = {
+        "front": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        "left": [[0, 0, -1], [0, 1, 0], [1, 0, 0]],
+        "back": [[-1, 0, 0], [0, 1, 0], [0, 0, -1]],
+        "right": [[0, 0, 1], [0, 1, 0], [-1, 0, 0]],
+        "top": [[1, 0, 0], [0, 0, -1], [0, 1, 0]],
+        "bottom": [[1, 0, 0], [0, 0, 1], [0, -1, 0]],
+    }
+
+    def __init__(self, error: Exception | None = None, steps: int = 3, px: int = 96):
+        self.error, self.steps, self.px = error, steps, px
+        self.calls: list[tuple[int, list[tuple[int, ...]]]] = []  # (faces, reference shapes)
+        self.loaded_beside: list[list[str]] = []  # set by the test: tools alive at each call
+        self.released = 0
+
+    def views(self, mesh, references, on_step=None) -> GeneratedViews:
+        from threedit import constants as C
+        from threedit.surface import Fit
+
+        self.calls.append((len(mesh.faces), [r.shape for r in references]))
+        if self.error is not None:
+            raise self.error
+        for i in range(1, self.steps + 1):
+            if on_step is not None:
+                on_step(i, self.steps)
+        center = mesh.bounds.mean(axis=0)
+        scale = (self.px - 1) / (1.2 * float(np.ptp(mesh.bounds, axis=0).max()))
+        weights = {name: weight for name, _az, _el, weight in C.REPAINT_VIEWS}
+        made = []
+        for name, color in REPAINT_COLORS.items():
+            rotation = np.array(self.CAMERAS[name], float)
+            rgba = np.zeros((self.px, self.px, 4), np.uint8)
+            rgba[...] = (*color, 255)
+            middle = rotation @ center
+            fit = Fit(scale, (middle[0], middle[1]), ((self.px - 1) / 2, (self.px - 1) / 2))
+            made.append(GeneratedView(name, rgba, rotation, fit, weights[name]))
+        return GeneratedViews(tuple(made))
+
+    def release(self) -> None:
+        self.released += 1
+
+
 @dataclass
 class Result:
     code: int
@@ -270,6 +330,7 @@ class Cli:
             "landmarks": FakePoseEstimator(),
             "upscale": FakeUpscaler(),
             "pose": FakePose(),
+            "repaint": FakeRepainter(),
         }
         self.sheet_factory_calls: list[str] = []
         self.capsys = capsys

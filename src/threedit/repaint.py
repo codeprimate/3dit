@@ -58,10 +58,13 @@ def reference(rgba: np.ndarray) -> Image.Image:
 
 
 def map_mesh(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
-    """The mesh the maps are drawn from: simplified to REPAINT_MAP_FACES, as upstream does."""
+    """The mesh the maps are drawn from: simplified to REPAINT_MAP_FACES, as upstream does,
+    and gently, as the body is, so the views are painted on the surface they will color."""
+    from threedit import rig
+
     if len(mesh.faces) <= C.REPAINT_MAP_FACES:
         return mesh
-    return mesh.simplify_quadric_decimation(face_count=C.REPAINT_MAP_FACES)
+    return rig.simplify(mesh, C.REPAINT_MAP_FACES, gentle=True)
 
 
 def camera(render: Any, azimuth: float, elevation: float) -> tuple[np.ndarray, Fit]:
