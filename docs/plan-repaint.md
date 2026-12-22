@@ -330,7 +330,7 @@ Each phase ends with `bin/test` green and the default path unchanged.
 - **Acceptance Criteria**: every spec box ticked or its gap reported.
 - **Testing Strategy**: `bin/test all`, `bin/test sheet`, `bin/audit`.
 - **Rollback Plan**: none needed; this phase changes numbers and docs.
-- **Result (2026-12-22)**: docs done. Tasks 5.1.1 to 5.1.3 and 5.2.2 each need a real run, which the owner approves one at a time. Until 5.1.1, `SHEET_REPAINT_STAGES` carries the model-alone timing from Phase 2.
+- **Result (2026-12-22)**: docs done, released as 0.1.7. The owner saw the repainted Grandma body, approved it and deferred the measurements: tasks 5.1.1 to 5.1.3 are not done. `SHEET_REPAINT_STAGES` carries the model-alone timing from Phase 2.
 
 ## Critical Considerations
 - **Performance**: about 4 minutes more per repainted sheet, plus about 25 s to reload the shape model for the next sheet in a batch.
