@@ -14,7 +14,9 @@ from threedit import constants as C
 def cli(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(C, "SHEET_POINTS", 4000)  # coloring speed, not quality, is tested here
     monkeypatch.setattr(C, "BASISU", "3dit-test-no-basisu")  # KTX2 only where a test asks
-    monkeypatch.setattr(C, "BODY_TEXTURE_PX", 256)  # every texel is painted from the panels
+    faces, _px = C.BODY_SIZES[C.BODY_SIZE_DEFAULT]
+    # every texel is painted from the panels: a small atlas keeps that quick
+    monkeypatch.setitem(C.BODY_SIZES, C.BODY_SIZE_DEFAULT, (faces, 256))
     c = Cli(tmp_path, capsys)
     for kind in ("shape", "segment", "classify", "person", "landmarks", "upscale", "pose"):
         c.models[kind].path.write_bytes(b"\0")  # present: nothing downloads
@@ -51,11 +53,11 @@ def test_glb_with_basisu_adds_a_ktx2_texture_and_keeps_the_jpeg(cli, monkeypatch
     assert doc["extensionsUsed"] == ["KHR_texture_basisu"] and "extensionsRequired" not in doc
 
 
-def test_optimize_lowers_the_body_and_keeps_the_contract(cli, monkeypatch):
-    """Guards --optimize that never reaches the mesh, or a body Pusherbot then rejects."""
-    monkeypatch.setattr(C, "BODY_OPT_TEXTURE_PX", 128)  # the real 1024 is slow, not different
-    monkeypatch.setitem(C.BODY_OPT_PRESETS, "medium", (200, 8))  # the fake figure has 524 faces
-    r = cli.run(cli.image("hero.png", "sheet_basic.png"), "-f", "glb", "--optimize")
+def test_size_sets_the_faces_and_the_atlas_and_keeps_the_contract(cli, monkeypatch):
+    """Guards --size that never reaches the mesh, or a body Pusherbot then rejects."""
+    # the fake figure has 524 faces, and the real 1024 px is slow, not different
+    monkeypatch.setitem(C.BODY_SIZES, "m", (200, 128))
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"), "-f", "glb", "--size", "m")
     assert r.code == 0, r.err
     data = (cli.work / "hero.glb").read_bytes()
     assert check(data) == []
@@ -87,8 +89,8 @@ def test_glb_plan_shows_the_body_step_by_step(cli, monkeypatch):
     block = "".join(rep.stream.getvalue() for rep in drawn)
     for label in ("optimize", "paint texture", "write glb"):
         assert label in block
-    assert "40k faces" in block  # the optimize row's detail: the contract's own budget
-    assert "256 px atlas" in block  # the paint row's: BODY_TEXTURE_PX, as this test sets it
+    assert "l · 40k faces" in block  # the optimize row's detail: the default size
+    assert "256 px atlas" in block  # the paint row's: the atlas, as this test sets it
 
 
 def test_glb_builds_the_sheet_again_instead_of_reusing_its_ply(cli):

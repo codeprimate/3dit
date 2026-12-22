@@ -657,11 +657,30 @@ def quantize(w: np.ndarray) -> Skin:
     return Skin(bones.astype(np.uint8), q.astype(np.uint8))
 
 
+def simplify(mesh: trimesh.Trimesh, faces: int, gentle: bool = False) -> trimesh.Trimesh:
+    """A copy of `mesh` with at most `faces` faces, by quadric decimation.
+
+    `gentle` takes the first of C.BODY_DECIMATE_AGGRESSIONS that reaches `faces`: a low
+    aggression keeps the surface but stops short of a small budget, so each is tried in turn.
+    Without it the library's default runs: the splats' bone weights are solved on that mesh.
+    """
+    if len(mesh.faces) <= faces:
+        return mesh.copy()
+    if not gentle:
+        return mesh.simplify_quadric_decimation(face_count=faces)
+    for aggression in C.BODY_DECIMATE_AGGRESSIONS:
+        out = mesh.simplify_quadric_decimation(face_count=faces, aggression=aggression)
+        if len(out.faces) <= faces:
+            break
+    return out
+
+
 def solver(
-    mesh: trimesh.Trimesh, joints: np.ndarray, faces: int
+    mesh: trimesh.Trimesh, joints: np.ndarray, faces: int, gentle: bool = False
 ) -> tuple[trimesh.Trimesh, Callable[[np.ndarray], np.ndarray]]:
-    """A copy of `mesh` simplified to at most `faces`, and a function giving bone weights on
-    its vertices for any faces over them (the copy's own, or those faces cut and patched).
+    """A copy of `mesh` simplified to at most `faces` (see `simplify` for `gentle`), and a
+    function giving bone weights on its vertices for any faces over them (the copy's own, or
+    those faces cut and patched).
 
     Line of sight runs through the full mesh's inside, so simplifying never opens a path.
     """
@@ -670,10 +689,7 @@ def solver(
     h = float(mesh.bounds[1, 1] - mesh.bounds[0, 1])
     step = h / C.RIG_VOXELS
     grid = occupancy(mesh, step)
-    if len(mesh.faces) > faces:
-        solve_mesh = mesh.simplify_quadric_decimation(face_count=faces)
-    else:
-        solve_mesh = mesh.copy()
+    solve_mesh = simplify(mesh, faces, gentle)
     solve_mesh.remove_unreferenced_vertices()
 
     def weigh(over: np.ndarray) -> np.ndarray:

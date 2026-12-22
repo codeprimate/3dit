@@ -52,6 +52,7 @@ Each image gets two files beside it: `photo.ply`, the 3D scene, and `photo.<form
 | `--duration SEC` | Video loop length, 2–30. Default 6. |
 | `--focal MM` | The photo's 35 mm-equivalent focal length. Default: from EXIF, else 50. |
 | `--as sheet\|photo` | Treat every image as a character sheet, or as a photo. Default: 3dit decides. |
+| `--size SIZE` | `-f glb` only: the model's triangles and texture, `s`, `m`, `l`, `xl` or `full`. Default `l`. See [Models for Pusherbot](#models-for-pusherbot). |
 | `--force` | Replace outputs that already exist. |
 | `--verbose` | Debug logs and full tracebacks. |
 
@@ -88,6 +89,15 @@ From a sheet, [Hunyuan3D-2mv](https://github.com/Tencent-Hunyuan/Hunyuan3D-2) bu
 `3dit sheet.png -f glb` writes `sheet.glb`: the figure as one skinned mesh in Pusherbot's body contract (`pusherbot-body 1`, in [tests/fixtures/body-model.contract.json](tests/fixtures/body-model.contract.json)). It opens in any glTF viewer.
 
 - About 40,000 triangles, a 2048 px texture painted from the sheet's panels (the head at twice the detail of the rest), and the rig's 22 joints with 4 bone weights per vertex.
+- `--size` sets the triangles and the texture. `l`, `m` and `s` meet the contract. `xl` and `full` pass its 50,000 triangle cap: they are for viewers and archives.
+
+  | Size | Triangles | Texture |
+  |---|---|---|
+  | `s` | 8,000 | 1024 px |
+  | `m` | 20,000 | 1024 px |
+  | `l` (default) | 40,000 | 2048 px |
+  | `xl` | 100,000 | 2048 px |
+  | `full` | 500,000, or the whole mesh if it has fewer | 2048 px |
 - The texture is a JPEG every viewer reads, plus a KTX2 copy (`KHR_texture_basisu`) that takes about a quarter of the GPU memory. The KTX2 needs `basisu`: `brew install basis_universal`. Without it the GLB carries the JPEG alone, and the row says so.
 - Meters, +Y up, facing +Z, the character's left toward +X. Soles on y = 0, the pelvis over the origin, 1.8 m from sole to the top of the head.
 - The rest pose is the sheet's pose, every joint rotation-free. `skins[0].extras.pusherbot` holds each limb's thickness, keyed by the bone's parent joint.

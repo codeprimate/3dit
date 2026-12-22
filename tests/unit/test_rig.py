@@ -385,3 +385,21 @@ def test_a_patch_of_hand_nearer_the_hip_still_follows_the_hand(figure):
     hem = shin[np.linalg.norm(verts[shin] - verts[shin[0]], axis=1) < 0.03]
     source[hem] = pelvis
     assert (rig._rejoin(source, faces, to_surface)[hem] == pelvis).all()
+
+
+def test_gentle_simplify_reaches_a_budget_its_first_tries_stop_short_of():
+    """Guards a body over its --size: a gentle aggression stops early at a small budget."""
+    sphere = trimesh.creation.icosphere(subdivisions=5)
+    budget = 600
+    first = sphere.simplify_quadric_decimation(
+        face_count=budget, aggression=C.BODY_DECIMATE_AGGRESSIONS[0]
+    )
+    assert len(first.faces) > budget  # the gentlest alone does not get there
+    assert 0 < len(rig.simplify(sphere, budget, gentle=True).faces) <= budget
+
+
+def test_simplify_keeps_a_mesh_already_inside_its_budget():
+    """Guards --size full on a mesh with fewer faces than it: nothing to take away."""
+    sphere = trimesh.creation.icosphere(subdivisions=2)
+    kept = rig.simplify(sphere, len(sphere.faces) + 1, gentle=True)
+    assert np.array_equal(kept.faces, sphere.faces) and kept is not sphere

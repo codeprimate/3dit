@@ -40,36 +40,22 @@ def test_options_may_follow_or_precede_images():
     assert (opts.format, opts.force, opts.output) == ("mp4", True, Path("out"))
 
 
-def test_optimize_is_off_by_default_and_takes_its_level_from_constants():
-    """Guards --optimize defaulting on, or a bare --optimize missing the default level."""
-    assert cli.parse_args(["a.jpg", "-f", "glb"])[0].optimize is None
-    bare = cli.parse_args(["a.jpg", "-f", "glb", "--optimize"])[0]
-    assert bare.optimize == C.BODY_OPT_DEFAULT
-
-
-@pytest.mark.parametrize("args", [["--optimize", "low"], ["--optimize=high"]])
-def test_optimize_takes_a_level_either_way(args):
-    """Guards a level reachable only by writing the flag the other way."""
-    opts, _ = cli.parse_args(["a.jpg", "-f", "glb", *args])
-    assert opts.optimize == args[-1].split("=")[-1]
-
-
-def test_optimize_does_not_swallow_the_image_after_it():
-    """Guards `--optimize sheet.png` reading the image as a level and refusing it."""
-    opts, _ = cli.parse_args(["-f", "glb", "--optimize", "sheet.png", "other.png"])
-    assert [p.name for p in opts.inputs] == ["sheet.png", "other.png"]
-    assert opts.optimize == C.BODY_OPT_DEFAULT
+def test_size_defaults_to_the_constant_and_reads_any_case():
+    """Guards a body built at a size nobody asked for, or `--size XL` refused for its case."""
+    assert cli.parse_args(["a.jpg", "-f", "glb"])[0].size == C.BODY_SIZE_DEFAULT
+    assert cli.parse_args(["a.jpg", "-f", "glb", "--size", "XL"])[0].size == "xl"
+    assert cli.parse_args(["a.jpg", "-f", "glb", "--size=full"])[0].size == "full"
 
 
 @pytest.mark.parametrize(
     ("args", "message"),
     [
-        (["a.jpg", "--optimize"], "--optimize needs -f glb"),
-        (["a.jpg", "-f", "glb", "--optimize", "huge"], "--optimize must be one of"),
+        (["a.jpg", "--size", "m"], "--size needs -f glb"),
+        (["a.jpg", "-f", "glb", "--size", "huge"], "--size must be one of full, xl, l, m, s"),
     ],
 )
-def test_optimize_errors_say_what_to_change(args, message):
-    """Guards --optimize on a format with no model, or a level it does not know."""
+def test_size_errors_say_what_to_change(args, message):
+    """Guards --size on a format with no model, or a size it does not know."""
     with pytest.raises(UsageError, match=message):
         cli.parse_args(args)
 

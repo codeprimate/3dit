@@ -25,12 +25,12 @@ from typing import TYPE_CHECKING, Literal
 from threedit import __version__, doctor, imaging, plan, scene
 from threedit import constants as C
 from threedit.contracts import (
+    BodySize,
     Classifier,
     FocalEstimate,
     Job,
     JobError,
     Landmarks,
-    OptimizeLevel,
     Options,
     PersonDetector,
     PoseDetector,
@@ -104,8 +104,9 @@ Options
   --duration SEC      video loop length, 2–30 [6]
   --focal MM          35 mm-equivalent focal length [EXIF, else 50]; photos only
   --as sheet|photo    treat every image as a character sheet, or as a photo [detect]
-  --optimize[=LEVEL]  glb only: fewer, smoother triangles and a 1024 px texture
-                      (low 8k, medium 12k, high 20k faces) [medium]
+  --size SIZE         glb only: the model's faces and texture [l]
+                        s 8k, m 20k: 1024 px      l 40k: 2048 px
+                        xl 100k, full 500k: 2048 px, past Pusherbot's 50k cap
   --force             replace existing outputs
   --verbose           debug logs and tracebacks
   --version, -h, --help
@@ -130,8 +131,8 @@ SHEET_MODEL_TEXT = C.SHEET_MODEL_TEXT
 NOT_A_SHEET = "found {n} full-body views; a sheet needs front, side and rear, left to right"
 GLB_NEEDS_SHEET = "-f glb needs a character sheet; this image is a photo"
 GLB_NOT_RIGGED = "not rigged ({reason}); -f glb needs a rigged sheet"
-OPTIMIZE_NEEDS_GLB = "--optimize needs -f glb; it lowers the model the game loads"
-OPTIMIZE_LEVELS = tuple(C.BODY_OPT_PRESETS)  # low, medium, high
+SIZE_NEEDS_GLB = "--size needs -f glb; it sets the model's faces and texture"
+SIZE_UNKNOWN = f"--size must be one of {', '.join(C.BODY_SIZES)}"
 KTX2_MISSING = "basisu not found: JPEG texture only; brew install basis_universal for KTX2"
 
 
@@ -154,22 +155,6 @@ def _range_arg(flag: str, raw: str, bounds: tuple[float, float]) -> float:
     return value
 
 
-def _unswallowed(argv: list[str]) -> list[str]:
-    """`--optimize` takes a level only as a level word.
-
-    argparse would read the image after a bare `--optimize` as its level, so
-    `3dit -f glb --optimize sheet.png` would refuse an image it does not know as one.
-    """
-    out: list[str] = []
-    for i, arg in enumerate(argv):
-        following = argv[i + 1] if i + 1 < len(argv) else ""
-        if arg == "--optimize" and Path(following).suffix.lower() in C.INPUT_SUFFIXES:
-            out.append(f"--optimize={C.BODY_OPT_DEFAULT}")
-        else:
-            out.append(arg)
-    return out
-
-
 def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
     """Parse a run's arguments. Returns (options, None), or (None, text) for --help/--version."""
     parser = _Parser(prog="3dit", add_help=False, allow_abbrev=False)
@@ -180,12 +165,12 @@ def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
     parser.add_argument("--focal", dest="focal", default=None)
     parser.add_argument("-o", "--output", type=Path, default=None)
     parser.add_argument("--as", dest="as_kind", default=None)
-    parser.add_argument("--optimize", nargs="?", const=C.BODY_OPT_DEFAULT, default=None)
+    parser.add_argument("--size", default=None)
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--version", action="store_true")
     parser.add_argument("-h", "--help", action="store_true")
-    ns = parser.parse_intermixed_args(_unswallowed(argv))
+    ns = parser.parse_intermixed_args(argv)
     if ns.help:
         return None, HELP
     if ns.version:
@@ -208,12 +193,12 @@ def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
         opts["as_kind"] = ns.as_kind.lower()
         if opts["as_kind"] == "photo" and fmt == "glb":
             raise UsageError("-f glb needs a character sheet; drop --as photo")
-    if ns.optimize is not None:
+    if ns.size is not None:
         if fmt != "glb":
-            raise UsageError(OPTIMIZE_NEEDS_GLB)
-        if ns.optimize not in C.BODY_OPT_PRESETS:
-            raise UsageError(f"--optimize must be one of {', '.join(OPTIMIZE_LEVELS)}")
-        opts["optimize"] = ns.optimize
+            raise UsageError(SIZE_NEEDS_GLB)
+        if ns.size.lower() not in C.BODY_SIZES:
+            raise UsageError(SIZE_UNKNOWN)
+        opts["size"] = ns.size.lower()
     return Options(
         inputs=ns.images,
         output=ns.output,
@@ -463,8 +448,8 @@ class _Run:
 
     def output_stages(self) -> tuple[tuple[str, str, float], ...]:
         """This run's output stages, with their typical seconds: -f glb's body is three
-        rows, the optimize row's timed for the budget the run asks for."""
-        return _output_stages(self.options.format, self.options.optimize)
+        rows, timed for the size the run asks for."""
+        return _output_stages(self.options.format, self.options.size)
 
     def sheet_stages(self) -> list[tuple[str, str, float]]:
         """The sheet pipeline's stages for this run's format, with typical seconds."""
@@ -631,11 +616,11 @@ class _Run:
             return surface.linear_to_srgb(colors)
 
         def on_paint() -> None:
-            pipe.done(body_budget(self.options.optimize))
+            pipe.done(body_budget(self.options.size))
             pipe.start("paint")
 
         started = time.perf_counter()
-        body = glb.build(made.mesh, joints, paint, self.options.optimize, on_paint)
+        body = glb.build(made.mesh, joints, paint, self.options.size, on_paint)
         log.debug("%s: glb body %.1f s", name, time.perf_counter() - started)
         pipe.done(f"{body.texture.shape[0]} px atlas")
         pipe.start("glb")
@@ -683,22 +668,19 @@ class _Run:
             rep.step(name, "finishing video")
 
 
-def _output_stages(fmt: str, optimize: OptimizeLevel | None) -> tuple[tuple[str, str, float], ...]:
+def _output_stages(fmt: str, size: BodySize) -> tuple[tuple[str, str, float], ...]:
     """`fmt`'s output stages and their typical seconds. -f glb's body is three rows, timed
-    for the budget `optimize` asks for: a game's is the shorter path."""
+    for `size`: the unwrap grows with the faces, the painting with the atlas."""
     stages = C.SHEET_OUTPUT_STAGES.get("video" if fmt in C.VIDEO_FORMATS else fmt, ())
-    seconds = C.SHEET_BODY_OPT_SECONDS.get(optimize) if fmt == "glb" else None
-    if seconds is None:
+    if fmt != "glb":
         return stages
+    seconds = C.SHEET_BODY_SECONDS[size]
     return tuple((key, label, s) for (key, label, _t), s in zip(stages, seconds, strict=True))
 
 
-def body_budget(optimize: OptimizeLevel | None) -> str:
-    """The optimize row's detail: the faces and smoothing the run asked for."""
-    faces, passes = C.BODY_OPT_PRESETS[optimize] if optimize is not None else (C.BODY_FACES, 0)
-    smoothed = ", smoothed" if passes else ""
-    level = f"{optimize} · " if optimize is not None else ""
-    return f"{level}{faces // 1000}k faces{smoothed}"
+def body_budget(size: BodySize) -> str:
+    """The optimize row's detail: the size the run asked for and its faces."""
+    return f"{size} · {C.BODY_SIZES[size][0] // 1000}k faces"
 
 
 @dataclass(frozen=True)

@@ -4,7 +4,7 @@ import shutil
 
 import numpy as np
 import pytest
-from body_contract import accessor, parse
+from body_contract import CONTRACT, accessor, parse
 
 from threedit import constants as C
 from threedit import glb
@@ -28,21 +28,6 @@ def _body(vertices, faces):
 
 def _primitive(doc):
     return doc["meshes"][0]["primitives"][0]
-
-
-def _roughness(vertices, faces):
-    """Mean distance from a vertex to its neighbors' average, in mean edge lengths."""
-    edges = np.unique(
-        np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1),
-        axis=0,
-    )
-    total = np.zeros_like(vertices)
-    count = np.zeros(len(vertices))
-    for i, j in ((0, 1), (1, 0)):
-        np.add.at(total, edges[:, i], vertices[edges[:, j]])
-        np.add.at(count, edges[:, i], 1)
-    step = np.linalg.norm(vertices[edges[:, 0]] - vertices[edges[:, 1]], axis=1).mean()
-    return np.linalg.norm(vertices - total / count[:, None], axis=1).mean() / step
 
 
 def test_bake_paints_each_texel_at_the_surface_point_it_maps_to():
@@ -119,7 +104,7 @@ def test_indices_are_uint32_past_what_uint16_can_name():
 def test_packed_attributes_ship_as_floats():
     """Guards packing the weights or UVs again: macOS Preview explodes such a skinned body.
 
-    `--optimize` used to save 16 bytes a vertex with unorm8 weights and unorm16 UVs, which
+    0.1.3 saved 16 bytes a vertex with unorm8 weights and unorm16 UVs, which
     Blender and three.js read and Preview read as 0..255, flinging every vertex.
     """
     import trimesh
@@ -135,24 +120,12 @@ def test_packed_attributes_ship_as_floats():
     assert np.allclose(weights.sum(axis=1), 1.0)
 
 
-def _radius_error(vertices):
-    """How far a bumpy unit sphere's vertices sit off the sphere."""
-    return np.abs(np.linalg.norm(vertices, axis=1) - 1.0).mean()
-
-
-def test_smooth_takes_out_roughness_without_melting_the_surface():
-    """Guards a smoothing pass that eats the figure instead of its isosurface stair-steps."""
-    import trimesh
-
-    sphere = trimesh.creation.icosphere(subdivisions=3)
-    faces = np.asarray(sphere.faces)
-    bumpy = np.asarray(sphere.vertices, float) + np.random.default_rng(0).normal(
-        0.0, 0.01, (len(sphere.vertices), 3)
-    )
-    smooth = glb.smooth(bumpy, faces, C.BODY_OPT_PRESETS["medium"][1])
-    assert _roughness(smooth, faces) < _roughness(bumpy, faces) * 0.7
-    # the sphere the bumps sit on is where the surface belongs, and where it stays
-    assert _radius_error(smooth) < _radius_error(bumpy) * 0.7
+@pytest.mark.parametrize("size", ["l", "m", "s"])
+def test_game_sizes_stay_inside_the_body_contract(size):
+    """Guards a game size raised past what Pusherbot loads: its triangle or texture cap."""
+    faces, px = C.BODY_SIZES[size]
+    assert faces <= CONTRACT["mesh"]["maxTriangles"]
+    assert px <= CONTRACT["mesh"]["maxTexturePx"]
 
 
 def test_floating_scraps_are_dropped_and_parts_kept():

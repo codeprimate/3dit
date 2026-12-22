@@ -4,11 +4,11 @@ Contract: pusherbot-body 1 (tests/fixtures/body-model.contract.json). The mesh f
 has +Y up, the front toward +Z and the figure's left toward +X, as the contract wants, so
 export only scales to meters, puts the soles on y = 0 and the pelvis over the origin.
 
-The mesh is the shape model's, simplified to C.BODY_FACES, with bone-heat weights solved on
-its own vertices (rig.solve), the top 4 per vertex. The head gets C.BODY_HEAD_TEXEL_SCALE
-times the rest's texels per cm: that is where a sheet's detail is. Each texel is colored by
-`paint`, the scene's own coloring asked again at the texel's point, so the texture reads the
-upscaled panels directly rather than the sparser splats.
+The mesh is the shape model's, simplified to its --size in C.BODY_SIZES, with bone-heat
+weights solved on its own vertices (rig.solver), the top 4 per vertex. The head gets
+C.BODY_HEAD_TEXEL_SCALE times the rest's texels per cm: that is where a sheet's detail is.
+Each texel is colored by `paint`, the scene's own coloring asked again at the texel's point,
+so the texture reads the upscaled panels directly rather than the sparser splats.
 """
 
 from __future__ import annotations
@@ -185,47 +185,18 @@ def drop_loose(faces: np.ndarray) -> np.ndarray:
     return faces[np.sort(np.concatenate([p for p in pieces if len(p) >= floor]))]
 
 
-def smooth(vertices: np.ndarray, faces: np.ndarray, passes: int) -> np.ndarray:
-    """Taubin smoothing: the isosurface's stair-steps, taken out of `vertices`.
-
-    Each pass averages every vertex toward its neighbors and shrinks the surface a little;
-    the negative pass, a touch larger, gives the volume back. It runs on the mesh `rig.solver`
-    has already simplified, so it also takes the decimation's own faceting out: 8 passes leave
-    56% less roughness between neighbors and move the surface a mean 1.5 mm, under a quarter
-    of the 6.5 mm a screen pixel covers where the game draws the figure.
-    """
-    from scipy import sparse
-
-    edges = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
-    edges = np.unique(edges, axis=0)
-    n = len(vertices)
-    ring = sparse.csr_matrix(
-        (
-            np.ones(len(edges) * 2),
-            (np.r_[edges[:, 0], edges[:, 1]], np.r_[edges[:, 1], edges[:, 0]]),
-        ),
-        shape=(n, n),
-    )
-    degree = np.maximum(np.asarray(ring.sum(axis=1)).ravel(), 1.0)[:, None]
-    out = np.asarray(vertices, dtype=float)
-    for _ in range(passes):
-        for gain in (C.BODY_OPT_SMOOTH_LAMBDA, C.BODY_OPT_SMOOTH_MU):
-            out = out + gain * (np.asarray(ring @ out) / degree - out)
-    return out
-
-
 def build(
     mesh: trimesh.Trimesh,
     joints: np.ndarray,
     paint: Paint,
-    level: str | None = None,
+    size: str = C.BODY_SIZE_DEFAULT,
     on_paint: Callable[[], None] | None = None,
 ) -> Body:
     """The body from the sheet's mesh and its skeleton (mesh frame, C.RIG_JOINTS order),
     its texture colored by `paint`.
 
-    `level` is --optimize: it takes the faces, the smoothing and the atlas size from
-    C.BODY_OPT_PRESETS and C.BODY_OPT_TEXTURE_PX instead of the contract's own budget.
+    `size` is --size: C.BODY_SIZES gives it the faces and the atlas. A mesh with no more
+    faces than that ships whole.
     `on_paint` is called once the mesh, its UVs and its normals are ready, before the first
     texel is painted: the caller's plan marks the end of the mesh's work there.
     """
@@ -233,12 +204,9 @@ def build(
 
     from threedit import rig, welds
 
-    target, passes = C.BODY_OPT_PRESETS[level] if level is not None else (C.BODY_FACES, 0)
-    size = C.BODY_OPT_TEXTURE_PX if level is not None else C.BODY_TEXTURE_PX
-    simple, weigh = rig.solver(mesh, joints, target)
+    target, px = C.BODY_SIZES[size]
+    simple, weigh = rig.solver(mesh, joints, target, gentle=True)
     verts = np.asarray(simple.vertices, dtype=float)
-    if passes:
-        verts = smooth(verts, np.asarray(simple.faces), passes)
     freed = welds.free(verts, np.asarray(simple.faces), joints, weigh)
     faces, w = drop_loose(freed.faces), freed.weights
     simple = trimesh.Trimesh(verts, faces, process=False)
@@ -246,12 +214,12 @@ def build(
     bones[weights == 0] = 0  # glTF: an unused slot names joint 0
     radii = rig.bone_radii(verts, joints)
     head = w[:, list(rig.COLUMNS).index(HEAD)][faces].mean(axis=1) > 0.5
-    vmap, faces, uv = unwrap(verts, faces, size, head, C.BODY_HEAD_TEXEL_SCALE)
+    vmap, faces, uv = unwrap(verts, faces, px, head, C.BODY_HEAD_TEXEL_SCALE)
     normals = np.asarray(simple.vertex_normals)[vmap]
     normals = normals / np.linalg.norm(normals, axis=1, keepdims=True)
     if on_paint is not None:
         on_paint()
-    texture = bake(verts[vmap], normals, faces, uv, size, paint, rig.arms_of(w)[vmap])
+    texture = bake(verts[vmap], normals, faces, uv, px, paint, rig.arms_of(w)[vmap])
     scale, offset = to_meters(verts, joints)
     return Body(
         vertices=(verts[vmap] * scale + offset).astype(np.float32),
@@ -342,8 +310,8 @@ def pack(body: Body, ktx2: bytes | None = None) -> bytes:
     Indices are uint16 while every vertex fits. Every vertex attribute is float32: the only
     integer ones, the joint indices, are meant to be read as integers. Packed attributes are
     smaller but some viewers misread them — macOS Preview explodes a skinned mesh whose
-    weights are normalized uint8, which --optimize used to ship — so the bytes go instead
-    into the mesh's own budget, where a viewer cannot misread them.
+    weights are normalized uint8, which 0.1.3 shipped — so the bytes go instead into the
+    mesh's own budget, where a viewer cannot misread them.
 
     The texture is a JPEG. With `ktx2` (the same texture, Basis Universal) it also carries
     that through KHR_texture_basisu, used but not required: a loader that reads KTX2 takes

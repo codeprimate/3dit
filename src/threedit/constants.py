@@ -193,20 +193,23 @@ SHEET_OUTPUT_STAGES = {
     "html": (("page", "write page", 6.0),),
     "video": (("video", "render video", 6.0),),
     # -f glb's body: the mesh at its budget, the texture painted on it, the file packed.
-    # Measured on the Shark Guy sheet: 46 s, 19 s and 2 s without --optimize.
+    # Their seconds come from SHEET_BODY_SECONDS, by --size.
     "glb": (
         ("optimize", "optimize", 46.0),
         ("paint", "paint texture", 19.0),
         ("glb", "write glb", 4.0),
     ),
 }
-# The body's three rows under --optimize, in the same order: a game's budget leaves fewer
-# faces to simplify to and a smaller atlas to paint, so it is the shorter path. High was
-# measured on the same sheet: 4.5 s and 6.8 s for the first two rows.
-SHEET_BODY_OPT_SECONDS = {
-    "low": (4.0, 6.0, 4.0),
-    "medium": (5.0, 7.0, 4.0),
-    "high": (5.0, 7.0, 4.0),
+# The body's three rows by --size, in the same order. The first was measured on one
+# 772k-face sheet at every size: it is mostly the UV unwrap, which grows with the faces
+# (112 s of full's). Painting follows the atlas, not the faces: 19 s at 2048 px on the
+# Shark Guy sheet, 7 s at 1024 px.
+SHEET_BODY_SECONDS = {
+    "full": (122.0, 19.0, 6.0),
+    "xl": (34.0, 19.0, 4.0),
+    "l": (23.0, 19.0, 4.0),
+    "m": (5.0, 7.0, 4.0),
+    "s": (5.0, 7.0, 4.0),
 }
 # Sheet scenes (surface.py)
 SHEET_POINTS = 600_000  # flat Gaussians on the surface
@@ -370,8 +373,22 @@ DOWNLOAD_CHUNK_BYTES = 1 << 20
 BODY_CONTRACT = "pusherbot-body"
 BODY_VERSION = 1  # asset.extras.pusherbotBody
 BODY_HEIGHT_M = 1.8  # sole (the mesh's lowest point) to head_end
-BODY_FACES = 40_000  # the contract caps triangles at 50,000 and aims for 20,000-40,000
-BODY_TEXTURE_PX = 2048  # the contract's cap
+# --size: the body's budget, (faces, atlas px). The contract caps triangles at 50,000 and the
+# atlas at 2048 px, and aims for 20,000-40,000 faces: l, m and s meet it. xl and full are for
+# viewers and archives, past its triangle cap. A shape model's mesh has about 770k faces.
+BODY_SIZES = {
+    "full": (500_000, 2048),
+    "xl": (100_000, 2048),
+    "l": (40_000, 2048),
+    "m": (20_000, 1024),
+    "s": (8_000, 1024),
+}
+BODY_SIZE_DEFAULT = "l"
+# Quadric decimation, gentlest first: the body takes the first aggression that reaches its
+# faces. On that 772k-face sheet full takes 1, xl 2, l and m 3, s 4, each in under a second.
+# The library's own default, 7, left a 40k head a mean 0.75 mm off the shape model's against
+# 0.27 mm at 3, and pocked it; smoothing afterwards hid that by melting the features too.
+BODY_DECIMATE_AGGRESSIONS = (1, 2, 3, 4, 5, 6, 7)
 BODY_TEXTURE_PAD = 4  # px between UV charts; less, and neighbors bleed in at far mip levels
 BODY_TEXTURE_BRUTE_FORCE = True  # xatlas tries every spot: ~10% more of the atlas, ~25 s
 BODY_JPEG_QUALITY = 90  # the core-glTF texture, 4:4:4 color: ~0.9 MB, ~41 dB PSNR
@@ -382,15 +399,6 @@ BODY_KTX2_ARGS = ("-etc1s", "-quality", "90", "-effort", "4", "-mipmap", "-ktx2"
 BASISU_TIMEOUT_S = 300
 BODY_HEAD_TEXEL_SCALE = 2.0  # the head's texels per cm over the rest's: face 1.6-1.9x sharper
 BODY_ROUGHNESS = 0.9  # painted color, not a shiny surface; metallic is 0
-# --optimize: the body at a game's budget. Pusherbot draws the character a fifth of the way up
-# a 1440p frame, so a screen pixel is 6.5 mm of the figure and 12k faces are within a fifth of
-# one: the decimation error is sub-pixel and only the polygon count, the texture and the file
-# shrink. (faces, Taubin passes)
-BODY_OPT_PRESETS = {"low": (8_000, 8), "medium": (12_000, 8), "high": (20_000, 6)}
-BODY_OPT_DEFAULT = "medium"  # --optimize with no level
-BODY_OPT_TEXTURE_PX = 1024  # the atlas at that view size: 1.8x the texels it can show
-BODY_OPT_SMOOTH_LAMBDA = 0.5  # Taubin: the pass that averages each vertex toward its neighbors...
-BODY_OPT_SMOOTH_MU = -0.53  # ...and the larger negative one that gives the volume back
 # Welds (welds.py): limbs the shape model fused to the body, found in two X poses and cut.
 BODY_WELD_ARM_OUT_DEG = 120.0  # each arm from straight down: 30 degrees above level
 BODY_WELD_LEG_OUT_DEG = 25.0  # each leg from straight down
