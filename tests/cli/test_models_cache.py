@@ -18,6 +18,7 @@ from threedit.models import (
     default_verify,
     registry,
     verify_onnx,
+    verify_paint_weights,
     verify_shape_weights,
 )
 
@@ -254,6 +255,34 @@ def test_shape_weights_verify_by_header(tmp_path):
     huge.write_bytes(struct.pack("<Q", 1 << 40))
     with pytest.raises(ModelError, match="not a safetensors file"):
         verify_shape_weights(huge)
+
+
+def test_paint_weights_verify_each_file_by_its_own_parts(tmp_path):
+    """Guards one paint file passing as another: the UNet saved under the VAE's name."""
+    unet = _safetensors(tmp_path / "unet", ["unet.a", "unet_dual.b"])
+    verify_paint_weights(unet, C.PAINT_UNET_PARTS)  # no error
+    with pytest.raises(ModelError, match="unexpected weights"):
+        verify_paint_weights(unet, C.PAINT_VAE_PARTS)
+    for kind, parts in (
+        ("paint_unet", C.PAINT_UNET_PARTS),
+        ("paint_vae", C.PAINT_VAE_PARTS),
+        ("paint_dino", C.PAINT_DINO_PARTS),
+    ):
+        good = _safetensors(tmp_path / kind, [f"{part}.x" for part in parts])
+        registry(tmp_path)[kind].verify(good)  # each registry entry checks its own parts
+
+
+def test_damaged_paint_download_fails_with_the_fix_and_leaves_nothing(tmp_path, server):
+    """Guards a damaged paint file landing in the cache, or its part file staying behind."""
+    base, _ = server
+    real = registry(tmp_path / "models")["paint_unet"]
+    cache = ModelCache(real.dir, base + "/junk.zip", real.name, real.verify, sha256=None)
+    with pytest.raises(ModelError, match="could not download the model"):
+        cache.ensure()
+    with pytest.raises(ModelError, match="refresh failed: downloaded file failed verification"):
+        cache.refresh()
+    assert not cache.path.exists()
+    assert _leftovers(cache) == []
 
 
 def test_onnx_verify_rejects_garbage(tmp_path):

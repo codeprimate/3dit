@@ -37,6 +37,7 @@ from threedit.contracts import (
     PoseEstimator,
     Predictor,
     Renderer,
+    Repainter,
     Rig,
     Scene,
     SceneKind,
@@ -124,8 +125,10 @@ SheetTool = (
     | PoseEstimator
     | Upscaler
     | PoseDetector
+    | Repainter
 )
-SheetFactory = Callable[[str, ModelCache], SheetTool]  # (kind in the registry, its cache)
+# (kind, its cache): a kind in C.TOOL_MODELS gets its caches as a tuple, in that order.
+SheetFactory = Callable[[str, ModelCache | tuple[ModelCache, ...]], SheetTool]
 
 SHEET_MODEL_TEXT = C.SHEET_MODEL_TEXT
 NOT_A_SHEET = "found {n} full-body views; a sheet needs front, side and rear, left to right"
@@ -280,6 +283,8 @@ class _Run:
             return self.tools[kind]
         if kind in self.tool_errors:
             raise JobError(self.tool_errors[kind])
+        if kind in C.TOOL_MODELS:
+            return self._get_bundle(kind, name)
         rep, cache, what = self.rep, self.models[kind], SHEET_MODEL_TEXT[kind]
         if kind == "shape" and self.predictor is not None:
             self.predictor.release()
@@ -295,6 +300,29 @@ class _Run:
                 cache.ensure(lambda done, total: rep.transfer(name, label, done, total))
             rep.step(name, f"loading {what}")
             self.tools[kind] = self.sheet_factory(kind, cache)
+        except ModelError as err:
+            self.tool_errors[kind] = str(err)
+            raise JobError(str(err)) from err
+        return self.tools[kind]
+
+    def _get_bundle(self, kind: str, name: str) -> SheetTool:
+        """`get_tool` for a tool that loads several registry models (C.TOOL_MODELS): each
+        missing file downloads under its own name, then the factory gets every cache."""
+        rep, parts = self.rep, C.TOOL_MODELS[kind]
+        caches = tuple(self.models[part] for part in parts)
+        try:
+            for part, cache in zip(parts, caches, strict=True):
+                if cache.path.is_file():
+                    continue
+                what = SHEET_MODEL_TEXT[part]
+                rep.note(
+                    f"downloading {what}, {amount_of(part)} (first --{kind} only) "
+                    f"to {tilde(cache.dir)}"
+                )
+                label = f"downloading {what}"
+                cache.ensure(lambda done, total, la=label: rep.transfer(name, la, done, total))
+            rep.step(name, f"loading {SHEET_MODEL_TEXT[parts[0]]}")
+            self.tools[kind] = self.sheet_factory(kind, caches)
         except ModelError as err:
             self.tool_errors[kind] = str(err)
             raise JobError(str(err)) from err
@@ -705,6 +733,9 @@ def amount_of(kind: str) -> str:
         "landmarks": "134 MB",
         "upscale": "67 MB",
         "pose": "186 MB",
+        "paint_unet": "3.9 GB",
+        "paint_vae": "167 MB",
+        "paint_dino": "2.3 GB",
     }
     return sizes.get(kind, "")
 
@@ -721,8 +752,15 @@ def _empty_gpu() -> None:
         pass
 
 
-def _default_sheet_factory(kind: str, cache: ModelCache) -> SheetTool:
-    """The real sheet models. The shape model loads here, so a damaged file fails once."""
+def _default_sheet_factory(kind: str, cache: ModelCache | tuple[ModelCache, ...]) -> SheetTool:
+    """The real sheet models. The shape and paint models load here, so a damaged file fails
+    once."""
+    if isinstance(cache, tuple):  # only repaint loads several files (C.TOOL_MODELS)
+        from threedit.repaint import HunyuanRepainter
+
+        repainter = HunyuanRepainter(*cache)
+        repainter.load()
+        return repainter
     if kind == "segment":
         from threedit.segment import U2NetSegmenter
 

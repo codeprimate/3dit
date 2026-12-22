@@ -60,6 +60,14 @@ def _torch() -> Check:
         return Check("torch", False, "torch missing", REINSTALL)
 
 
+def _mlx() -> Check:
+    """Only --repaint uses MLX. The version comes from package metadata: no import."""
+    try:
+        return Check("mlx", True, f"mlx {metadata.version('mlx')}")
+    except metadata.PackageNotFoundError:
+        return Check("mlx", False, "mlx missing", REINSTALL)
+
+
 def _mps() -> Check:
     fix = "needs Apple Silicon and macOS 14+"
     try:
@@ -127,7 +135,8 @@ def _sheet_model(kind: str, cache: ModelCache) -> Check:
     entry = cache.status()
     name, what = f"{kind}_model", C.SHEET_MODEL_TEXT.get(kind, f"{kind} model")
     if not entry["present"]:
-        detail = f"{what} not downloaded; the first character sheet downloads it"
+        first = "--repaint" if C.MODEL_USES.get(kind) == "repaint" else "character sheet"
+        detail = f"{what} not downloaded; the first {first} downloads it"
         return Check(name, True, detail, info=True)
     return Check(name, True, f"{what} {entry['name']} ({entry['bytes'] / 1e6:.0f} MB)")
 
@@ -150,6 +159,7 @@ def default_checks(models: dict[str, ModelCache]) -> list[CheckFn]:
         _python,
         _torch,
         _mps,
+        _mlx,
         ffmpeg.check,
         lambda: ffmpeg.encoder("libx264", ""),
         lambda: ffmpeg.encoder("libvpx-vp9", "needed for -f webm; "),

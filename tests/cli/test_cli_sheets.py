@@ -355,3 +355,43 @@ def test_a_rerun_reuses_the_scene_and_its_rig_and_loads_no_model(cli):
     assert first is not None and again is not None
     np.testing.assert_array_equal(first.weights, again.weights)
     assert "rig" in _page_doc((cli.work / "hero.html").read_text())
+
+
+def _run_state(cli, factory):
+    """The run's state alone, to ask it for one tool."""
+    import io
+
+    from threedit import cli as cli_module
+    from threedit.contracts import Options
+    from threedit.progress import Reporter
+
+    err = io.StringIO()
+    reporter = Reporter(err, False, True)
+    state = cli_module._Run(Options([]), reporter, None, None, None, cli.models, factory)
+    return state, err
+
+
+def test_a_tool_with_several_model_files_gets_all_of_them_in_order(cli):
+    """Guards the paint model's three files reaching its loader swapped or one short."""
+    got = []
+    for kind in C.TOOL_MODELS["repaint"]:
+        cli.models[kind].path.write_bytes(b"x")
+    state, _ = _run_state(cli, lambda kind, cache: got.append((kind, cache)) or "tool")
+    assert state.get_tool("repaint", "hero.png") == "tool"
+    assert state.get_tool("repaint", "hero.png") == "tool"  # built once
+    assert got == [("repaint", tuple(cli.models[k] for k in C.TOOL_MODELS["repaint"]))]
+    assert [c.name for c in got[0][1]] == [C.PAINT_UNET_NAME, C.PAINT_VAE_NAME, C.PAINT_DINO_NAME]
+
+
+def test_a_missing_paint_file_fails_with_the_fix_and_names_the_file(cli):
+    """Guards a failed paint download surfacing as a traceback, or as the wrong file's name."""
+    from threedit.contracts import JobError
+
+    for kind in ("paint_unet", "paint_dino"):
+        cli.models[kind].path.write_bytes(b"x")  # the decoder is absent and cannot download
+    state, err = _run_state(cli, lambda kind, cache: pytest.fail("built without its files"))
+    with pytest.raises(JobError, match="could not download the model"):
+        state.get_tool("repaint", "hero.png")
+    assert "downloading paint decoder, 167 MB (first --repaint only)" in err.getvalue()
+    with pytest.raises(JobError, match="could not download the model"):  # not retried
+        state.get_tool("repaint", "hero.png")

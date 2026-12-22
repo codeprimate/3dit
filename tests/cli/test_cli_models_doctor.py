@@ -66,7 +66,7 @@ def test_models_listing_and_json_shape(cli):
     """Guards drift in the documented `models` output and JSON field names."""
     lines = cli.run("models").out.splitlines()
     assert lines[0] == str(cli.cache.dir)
-    width = len(C.SHAPE_MODEL_NAME)
+    width = len(C.PAINT_DINO_NAME)
     assert lines[1:] == [
         f"{C.MODEL_NAME:<{width}}  {'3 MB':<14}  for photos",
         f"{C.SHAPE_MODEL_NAME:<{width}}  {'not downloaded':<14}  for sheets",
@@ -76,6 +76,9 @@ def test_models_listing_and_json_shape(cli):
         f"{C.LANDMARK_MODEL_NAME:<{width}}  {'not downloaded':<14}  for sheets",
         f"{C.UPSCALE_MODEL_NAME:<{width}}  {'not downloaded':<14}  for sheets",
         f"{C.POSE_MODEL_NAME:<{width}}  {'not downloaded':<14}  for sheets",
+        f"{C.PAINT_UNET_NAME:<{width}}  {'not downloaded':<14}  for repaint",
+        f"{C.PAINT_VAE_NAME:<{width}}  {'not downloaded':<14}  for repaint",
+        f"{C.PAINT_DINO_NAME:<{width}}  {'not downloaded':<14}  for repaint",
     ]
     doc = json.loads(cli.run("models", "--json").out)
     absent = {"present": False, "bytes": 0, "for": "sheets"}
@@ -90,6 +93,9 @@ def test_models_listing_and_json_shape(cli):
             {"name": C.LANDMARK_MODEL_NAME, **absent},
             {"name": C.UPSCALE_MODEL_NAME, **absent},
             {"name": C.POSE_MODEL_NAME, **absent},
+            {"name": C.PAINT_UNET_NAME, **absent, "for": "repaint"},
+            {"name": C.PAINT_VAE_NAME, **absent, "for": "repaint"},
+            {"name": C.PAINT_DINO_NAME, **absent, "for": "repaint"},
         ],
     }
     cli.cache.path.unlink()
@@ -174,6 +180,7 @@ def test_cli_d2a_real_doctor_reports_every_check(cli):
         "python",
         "torch",
         "mps",
+        "mlx",
         "ffmpeg",
         "libx264",
         "libvpx-vp9",
@@ -186,6 +193,9 @@ def test_cli_d2a_real_doctor_reports_every_check(cli):
         "landmarks_model",
         "upscale_model",
         "pose_model",
+        "paint_unet_model",
+        "paint_vae_model",
+        "paint_dino_model",
         "model_dir",
     ]
     sheets = [c for c in json.loads(r.out)["checks"] if c["name"].endswith("_model")]
@@ -210,3 +220,24 @@ def test_cli_usage_errors_exit_2_with_the_fix(cli):
     assert r.err == "error: a.png: output a.html is also the output of a.jpg\n"
     bad_format = cli.run("a.jpg", "-f", "gif").err
     assert bad_format == "error: -f must be one of html, mp4, webm, ply, glb\n"
+
+
+def test_doctor_checks_mlx_and_names_how_paint_files_arrive(cli, monkeypatch):
+    """Guards --repaint failing on a stale install that doctor called healthy."""
+    from importlib import metadata
+
+    from threedit import doctor
+
+    checks = {c["name"]: c for c in json.loads(cli.run("doctor", "--json").out)["checks"]}
+    assert checks["mlx"]["ok"] and checks["mlx"]["detail"] == f"mlx {metadata.version('mlx')}"
+    assert checks["paint_unet_model"]["detail"] == (
+        "paint model not downloaded; the first --repaint downloads it"
+    )
+    assert checks["shape_model"]["detail"].endswith("the first character sheet downloads it")
+
+    def missing(name):
+        raise metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(doctor.metadata, "version", missing)
+    gone = doctor._mlx()
+    assert (gone.ok, gone.detail, gone.fix) == (False, "mlx missing", doctor.REINSTALL)

@@ -1,6 +1,6 @@
 # Feature: `--repaint`, a sheet painted from generated views
 
-Status: draft, backed by one experiment. See [research-sheet-color.md](research-sheet-color.md#run-2026-12-22-a-and-b-on-the-grandma-sheet) and the [Deep dive](#deep-dive).
+Status: Phases 1 and 2 built (the vendored model, the generated views); backed by one experiment. See [research-sheet-color.md](research-sheet-color.md#run-2026-12-22-a-and-b-on-the-grandma-sheet) and the [Deep dive](#deep-dive).
 
 ## Problem Statement
 
@@ -33,6 +33,8 @@ Goal: `--repaint` paints a sheet from generated views instead of its panels. Wit
 
 Orthographic, 512 px, 15 steps, guidance 3.0, seed 0: the port's defaults. The view list is data in `constants.py`, each view with its weight, so a later change to nine views is a constant.
 
+The normal and position maps are drawn at 2048 px and downsized to 512 px with Pillow's bicubic filter, as the port does and as the experiment did. A map drawn at 512 px differs from that in 18.5 % of its pixels. The two sizes are separate constants. Each view's alpha is the mesh's coverage at 2048 px, downsized the same way.
+
 The condition maps are rendered from the mesh decimated to 40k faces, as upstream does and as the experiment did. The colors go onto the full surface.
 
 **Pipeline.** A repainted sheet replaces two stages, `upscale panels` and `color`, with three:
@@ -46,6 +48,8 @@ Everything before (views, shape, surface) and after (rig, page, video, body) is 
 **Coloring from generated views.** `surface.color_points` keeps its role and its blend: each point takes a facing²-weighted mean of the views that see it, with the depth test and the eroded mask. What differs:
 
 - Each view's camera is exact, so there is no silhouette search, row stretch, landmark warp or lookup warp. The scale and center come from the renderer's own normalization of the mesh. The rotation is the renderer's own view matrix, taken as computed, not derived again: at ±90° elevation its up vector is settled by rounding.
+- The renderer mirrors the mesh into its own frame, (x, y, z) to (−x, z, −y), and its camera's y runs down the image. Both are folded into each view's rotation, which is a proper rotation in the mesh frame: x right, y up, larger z nearer the camera.
+- The rasterizer puts NDC −1..1 on pixel centers 0..N−1, so a map pixel is `(x / 1.2 + 0.5) × (N − 1)`, not edge to edge. After the downsize from 2048 px, a view's scale is `2047 / 4` pixels per 1.2 units and its middle is pixel 255.5.
 - Each view has a weight, and facing counts to the fourth power, not squared. These are upstream's bake settings and the ones the approved result used: front 1, back 0.5, sides 0.1, top and bottom 0.05. The front owns what it sees until the surface turns well away.
 - Each view's mask is the renderer's coverage of the mesh, not a segmentation.
 - There is no mirrored view and no hand or arm refusal.
@@ -55,12 +59,12 @@ The body's texture (`-f glb`) is baked through the same function, so the splats 
 
 **The scene key.** A repainted scene's key adds the paint model's id. A `.ply` painted one way is never reused for the other: a run without `--repaint` beside a repainted `.ply` builds the panel paint again, and the reverse. `sheet reused` appears only when the flag matches the file.
 
-**Models.** Three weight files join the model cache under a new use, `repaint`: the paint UNet (3.9 GB), its VAE (0.17 GB) and DINOv2-giant (2.3 GB). Each is pinned by revision URL and SHA-256, verified like the others, and listed by `3dit models`. They download only when `--repaint` first runs. The port's CLIP and RealESRGAN files are not used.
+**Models.** Three weight files join the model cache under a new use, `repaint`: the paint UNet (3.9 GB), its VAE (0.17 GB) and DINOv2-giant (2.3 GB). Each is pinned by revision URL and SHA-256 (equal to the hub's own record for the revision), verified like the others, and listed by `3dit models`. They download only when `--repaint` first runs. The port's CLIP and RealESRGAN files are not used.
 
 ### Technical Constraints
 
 - **Time.** About 4 minutes more per sheet on the M1 Max (217–226 s of diffusion measured). No test may gate on it.
-- **Memory.** 29.5 GB MLX peak with three references. The shape model is unloaded before the paint model loads (`cli.unload_shape`, which exists for SHARP), and the paint model before rigging. One large model on the GPU at a time, as now.
+- **Memory.** 29.5 GB MLX peak with three references. MLX's buffer cache is capped at 2 GiB while the paint model is loaded, as the port caps it: uncapped, it grows to about 21 GB beside the live arrays. The cap is set when the model loads and MLX's own limit is restored when it is released. The shape model is unloaded before the paint model loads (`cli.unload_shape`, which exists for SHARP), and the paint model before rigging. One large model on the GPU at a time, as now.
 - **Platform.** MLX runs on Apple Silicon only, as 3dit does.
 - **Privacy.** All local. No image leaves the machine. Generated views live in memory only.
 - **Vendored code** stays close to the port. Models load from 3dit's cache only, never by hub name: the port's three `huggingface_hub` fallbacks are removed, and its training YAML is replaced by the two values read from it, so `omegaconf` is not needed.
@@ -70,7 +74,7 @@ The body's texture (`-f glb`) is baked through the same function, so the splats 
 ### Edge Cases & Error Handling
 
 - **Download or verification fails:** the Job fails with the usual fix-it message, as for the shape model. A repainted scene never saves with panel paint under a repaint key.
-- **Diffusion returns a non-finite or blank view:** the Job fails and names the view. No fallback to panel paint: the two keys must not mix.
+- **Diffusion returns a non-finite or blank view:** the Job fails and names the view. Non-finite latents decode to one flat color, so one check covers both: a view whose covered pixels are all one color. No fallback to panel paint: the two keys must not mix.
 - **Out of memory:** MLX raises; the error says to close other apps or run without `--repaint`.
 - **A surface no view sees** (armpit, between the legs): part-aware fill, as now.
 - **`--repaint` with any other flag** (`--force`, `-o`, `--angle`, the body's size or budget flag): independent, all allowed.
@@ -173,6 +177,11 @@ Second-order effects, traced through the code on 2026-12-22. Each either changed
 - **Four references are unmeasured.** One reference peaked at 15.3 GB and three at 29.5 GB. A fourth would land near 37 GB.
 - **The port falls back to the Hugging Face hub** in three places when a file is missing. That breaks the cache-only rule and would send a request from a tool that promises none.
 - **`bin/score-sheet` would mislead.** Its key check knows only panel-paint keys, so a repainted scene reads as another image's.
+
+- **The experiment's maps were not 512 px.** The port draws them at 2048 px and its wrapper downsizes them. Phase 1 measured the difference from a direct 512 px render: 18.5 % of normal-map pixels. The spec now names both sizes.
+- **The rasterizer's pixels are not edge to edge.** NDC −1..1 lands on pixel centers 0..N−1. The exact camera uses that mapping.
+- **The renderer's frame is a mirror of the mesh's.** Its normal maps carry inward normals, which is what the model was trained on. 3dit's cameras undo the mirror.
+- **The port's cache cap lived in a file 3dit does not vendor.** `repaint.py` sets it.
 
 **Accepted, no change**
 

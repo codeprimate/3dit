@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +62,13 @@ def verify_shape_weights(path: Path) -> None:
     parts = {key.split(".", 1)[0] for key in _safetensors_keys(path)}
     if parts != set(C.SHAPE_MODEL_PARTS):
         raise ModelError(f"unexpected weights: {sorted(parts)}")
+
+
+def verify_paint_weights(path: Path, parts: tuple[str, ...]) -> None:
+    """Read the safetensors header only: valid JSON naming one paint file's own parts."""
+    found = {key.split(".", 1)[0] for key in _safetensors_keys(path)}
+    if found != set(parts):
+        raise ModelError(f"unexpected weights: {sorted(found)}")
 
 
 def verify_clip_weights(path: Path) -> None:
@@ -133,6 +141,27 @@ def registry(dir: Path) -> dict[str, ModelCache]:  # noqa: A002 - the cache's ow
             verify_onnx,
             C.POSE_MODEL_SHA256,
             member=C.POSE_MODEL_MEMBER,
+        ),
+        "paint_unet": ModelCache(
+            dir,
+            C.PAINT_UNET_URL,
+            C.PAINT_UNET_NAME,
+            partial(verify_paint_weights, parts=C.PAINT_UNET_PARTS),
+            C.PAINT_UNET_SHA256,
+        ),
+        "paint_vae": ModelCache(
+            dir,
+            C.PAINT_VAE_URL,
+            C.PAINT_VAE_NAME,
+            partial(verify_paint_weights, parts=C.PAINT_VAE_PARTS),
+            C.PAINT_VAE_SHA256,
+        ),
+        "paint_dino": ModelCache(
+            dir,
+            C.PAINT_DINO_URL,
+            C.PAINT_DINO_NAME,
+            partial(verify_paint_weights, parts=C.PAINT_DINO_PARTS),
+            C.PAINT_DINO_SHA256,
         ),
     }
 

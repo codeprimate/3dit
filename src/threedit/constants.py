@@ -353,6 +353,9 @@ SHEET_MODEL_TEXT = {
     "landmarks": "landmark model",
     "upscale": "upscaler",
     "pose": "pose model",
+    "paint_unet": "paint model",
+    "paint_vae": "paint decoder",
+    "paint_dino": "paint reference encoder",
 }
 MODEL_USES = {
     "sharp": "photos",
@@ -363,6 +366,9 @@ MODEL_USES = {
     "landmarks": "sheets",
     "upscale": "sheets",
     "pose": "sheets",
+    "paint_unet": "repaint",
+    "paint_vae": "repaint",
+    "paint_dino": "repaint",
 }
 SAFETENSORS_HEADER_MAX_BYTES = 100 << 20  # the format's own limit
 CACHE_APP_DIR = "3dit"
@@ -436,3 +442,46 @@ OUTPUT_REJECT_SUFFIXES = frozenset(
     {".mov", ".mkv", ".m4v", ".webm", ".mp4", ".avi", ".gif", ".html", ".htm", ".ply", ".glb"}
     | set(IMAGE_SUFFIXES)
 )
+
+# Repaint (repaint.py): Hunyuan3D-Paint 2.1's multiview diffusion, MLX port (vendored code).
+# Each SHA-256 was taken from the file and equals Hugging Face's LFS oid for it at the
+# revision (2026-12-22).
+PAINT_REPO_REVISION = "dgrauet/hunyuan3d-2.1-mlx/resolve/55f8bee0ae030e36641cb08a875d3ae26b2743eb"
+PAINT_UNET_NAME = "hunyuan3d-paint-unet.mlx.safetensors"
+PAINT_UNET_URL = f"https://huggingface.co/{PAINT_REPO_REVISION}/paint_unet.safetensors"
+PAINT_UNET_SHA256 = "234329cbea9cc73dfca7d43c90eb90fd7a1330a69a7ea466222ea58b00639470"
+PAINT_UNET_PARTS = ("unet", "unet_dual")  # top-level key prefixes in each weights file
+PAINT_VAE_NAME = "hunyuan3d-paint-vae.mlx.safetensors"
+PAINT_VAE_URL = f"https://huggingface.co/{PAINT_REPO_REVISION}/paint_vae.safetensors"
+PAINT_VAE_SHA256 = "8f9a6854fdeb13b998b6ba76a6d74172c6a7e7c0f42f2ff4d26495e92a1a2453"
+PAINT_VAE_PARTS = ("decoder", "encoder", "post_quant_conv", "quant_conv")
+PAINT_DINO_NAME = "hunyuan3d-paint-dinov2-giant.mlx.safetensors"
+PAINT_DINO_URL = f"https://huggingface.co/{PAINT_REPO_REVISION}/paint_dino.safetensors"
+PAINT_DINO_SHA256 = "8f5c88f40ce1818052a8041de14a9f1384f03fc07526d92d2b79e4b77d5e5486"
+PAINT_DINO_PARTS = ("blocks", "cls_token", "norm", "patch_embed", "pos_embed")
+PAINT_MODEL_ID = f"hunyuan3d-paint-2.1-mlx-55f8bee/{PAINT_UNET_NAME}"  # in a repainted scene's key
+# A tool that loads several registry models, in the order its factory takes their caches.
+TOOL_MODELS = {"repaint": ("paint_unet", "paint_vae", "paint_dino")}
+# The model's own six cameras, in its order: (name, azimuth, elevation, weight in the blend).
+# The weights are upstream's bake weights: the front owns what it sees.
+REPAINT_VIEWS = (
+    ("front", 0, 0, 1.0),
+    ("left", 90, 0, 0.1),
+    ("back", 180, 0, 0.5),
+    ("right", 270, 0, 0.1),
+    ("top", 0, 90, 0.05),
+    ("bottom", 180, -90, 0.05),
+)
+REPAINT_VIEW_PX = 512  # the diffusion's size, and each generated view's
+# The normal and position maps are drawn this large and downsized to the view size, as
+# upstream does: a map drawn at 512 px differs from that in 18.5% of its pixels.
+REPAINT_MAP_PX = 2048
+REPAINT_MAP_FACES = 40_000  # the maps are drawn from the mesh simplified to this, as upstream
+REPAINT_MAX_REFERENCES = 3  # each reference costs about 7 GB; four are unmeasured
+REPAINT_REFERENCE_PX = 512
+REPAINT_REFERENCE_MARGIN = 0.05  # white around a reference's figure, as a share of its side
+REPAINT_PROMPT = "high quality"  # upstream's; the model's learned tokens replace it
+REPAINT_MODE = "hunyuanpaintpbr"  # the pipeline upstream's training config names
+# MLX keeps freed buffers for reuse: uncapped, the cache grows to about 21 GB beside 10 GB of
+# live arrays over the denoising loop. Upstream's cap, measured no slower there.
+REPAINT_CACHE_LIMIT_BYTES = 2 << 30

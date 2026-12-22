@@ -42,13 +42,13 @@ Each phase ends with `bin/test` green and the default path unchanged.
 
 ## Implementation Phases
 
-## Phase 1: Vendored model - 📋 Planned
+## Phase 1: Vendored model - ✅ Completed
 *Incremental Goal: `threedit.vendor.hy3dpaint_mlx` imports on Python 3.13 with no network call, and its renderer draws normal and position maps of a mesh.*
 
-### Task 1.1: Copy and trim the port - 📋 Planned
+### Task 1.1: Copy and trim the port - ✅ Completed
 *Spec Reference: Technical Approach (Implementation Strategy, Dependencies), Technical Constraints (Vendored code, Pinned exactly)*
 
-- [ ] 1.1.1 **Copy the subset and make it a package** - 📋 Planned
+- [x] 1.1.1 **Copy the subset and make it a package** - ✅ Completed
   - *Hint*: `src/threedit/vendor/hy3dgen_shapegen/` and its README are the pattern: what was copied, what was not, what changed, a `Modified by 3dit` line at the top of each changed file.
   - *Consider*: the port uses top-level imports (`from utils...`, `from hunyuanpaintpbr_mlx...`) that rely on `sys.path`. Make them relative to the package.
   - *Files*: `src/threedit/vendor/hy3dpaint_mlx/` (new): `hunyuanpaintpbr_mlx/` whole, `DifferentiableRenderer/mesh_render_mlx.py`, `DifferentiableRenderer/camera_utils_mlx.py`, `utils/multiview_utils_mlx.py`, `LICENSE`, `NOTICE`, `README.md`.
@@ -62,8 +62,13 @@ Each phase ends with `bin/test` green and the default path unchanged.
     - **Code Quality**: `bin/lint`. The vendored folder is already left out of coverage (`*/threedit/vendor/*`).
     - **Unit Testing**: extend `tests/unit/test_imports.py`: importing the package pulls in no `huggingface_hub`, `omegaconf`, `cv2` or `torch`.
     - **Test Cases**: a grep-style test that no vendored file names `hf_hub_download` or `snapshot_download`, like `test_vendor_keys.py` guards the shape vendor.
+  - **Result** (2026-12-22):
+    - `src/threedit/vendor/hy3dpaint_mlx/`: 6,100 lines of Python. The renderer went from 1,455 lines to 449, assembled from the port's own lines.
+    - `from_pretrained(unet_path, vae_path)` and `multiviewDiffusionNetMLX(unet_path, vae_path, dino_path, mode, view_size)` take files. The step callback rides the pipeline's own `callback_on_step_end`, so `pipeline_mlx.py` needed no change for it.
+    - The subset holds no `print` call. Nothing was redirected.
+    - Tests: `tests/unit/test_imports.py` (the vendored package pulls in no hub, `omegaconf`, `cv2` or torch; the CLI path pulls in no `mlx`), `tests/unit/test_vendor_hub.py` (no vendored file names a hub download).
 
-- [ ] 1.1.2 **Pin the dependencies** - 📋 Planned
+- [x] 1.1.2 **Pin the dependencies** - ✅ Completed
   - *Hint*: `pyproject.toml` comments each dependency group with what uses it.
   - *Consider*: `uv tool install` ignores `uv.lock`, so pin `mlx==0.33.0` and `mlx-arsenal==0.21.0` in `pyproject.toml`. `mlx-arsenal` is by the port's author; read its rasterizer source once before pinning.
   - *Files*: `pyproject.toml`, `uv.lock`.
@@ -72,11 +77,15 @@ Each phase ends with `bin/test` green and the default path unchanged.
     - Add both under a `# Repaint: Hunyuan3D-Paint 2.1, MLX port (vendored code)` comment. `bin/setup`, then `bin/audit`.
   - **Testing Strategy**:
     - **Integration Testing**: `bin/setup` on a clean environment resolves; `bin/test` passes.
+  - **Result** (2026-12-22):
+    - Both pinned; `uv.lock` gained `mlx`, `mlx-metal` and `mlx-arsenal` and nothing else moved. `bin/setup` resolves on Python 3.13.
+    - `mlx-arsenal`'s rasterizer was read: MLX, NumPy and the standard library only, no network, no file access. One Metal kernel compiled on first use. Exact fixed-point coverage with the top-left rule.
+    - `bin/audit` finds nothing in the three new packages. It fails on `pillow` 13.0.0 (CVE-2026-137940), which this plan did not change: a follow-up for the owner.
 
-### Task 1.2: Prove the trimmed renderer - 📋 Planned
+### Task 1.2: Prove the trimmed renderer - ✅ Completed
 *Spec Reference: Risk Assessment (Camera mismatch, Vendoring burden)*
 
-- [ ] 1.2.1 **Compare maps against the untrimmed port** - 📋 Planned
+- [x] 1.2.1 **Compare maps against the untrimmed port** - ✅ Completed
   - *Hint*: `tmp/hy3d-paint/work/a-front/normals.png` holds the six normal maps the experiment's port drew for the Grandma mesh.
   - *Consider*: this is a one-time manual check, not a committed test: the mesh is the owner's.
   - *Files*: none committed.
@@ -84,19 +93,25 @@ Each phase ends with `bin/test` green and the default path unchanged.
     - Render the six normal and position maps of `tmp/hy3d-paint/work/mesh.glb` with the vendored renderer at 512 px. They must equal the port's, pixel for pixel. Record the result in the vendor README.
   - **Testing Strategy**:
     - **Unit Testing**: `tests/unit/test_repaint_render.py`: a unit cube's six normal maps each show one flat color and cover the expected square. Needs Metal, so it carries the `gpu` marker.
+  - **Result** (2026-12-22):
+    - Exact. Normal, position and alpha maps of the six views match the untrimmed port's at 512 px and 2048 px: largest float difference 0.0, 0 differing 8-bit values. The 2048 px normal maps also equal `tmp/hy3d-paint/work/a-front/normals.png`. Numbers are in the vendor README.
+    - The cube test also checks position maps and alpha. The `gpu` marker's text now covers tests that need Metal alone.
+    - **Finding for Phase 2**: the experiment rendered its condition maps at 2048 px and the wrapper downsized them to 512 px with Pillow's bicubic filter. A direct 512 px render differs from that in 18.5 % of normal-map pixels. To reproduce the experiment's views, Task 2.2.2 must render at 2048 px and let the wrapper downsize; `REPAINT_VIEW_PX = 512` is the diffusion size, not the map size.
+    - **Finding for Phase 2**: the rasterizer maps NDC −1..1 to pixel centers 0..N−1. The `Fit` of a view is `pixel = (x / 1.2 + 0.5) × (N − 1)`, half a pixel off the usual edge-to-edge mapping at the borders.
 
-### Phase 1 Validation - 📋 Planned
+### Phase 1 Validation - ✅ Completed (owner approved, 2026-12-22)
 - **Acceptance Criteria**: the package imports with no network; the cube test passes; the Grandma maps match the port's.
 - **Testing Strategy**: `bin/test`, `bin/test gpu`, the manual comparison.
+- **Result** (2026-12-22): `bin/lint` clean; `bin/test` 414 passed; `bin/test gpu` 16 passed; the maps match exactly. Nothing is committed. Open: `bin/audit`'s `pillow` advisory, and `docs/development.md`'s Pins section, which waits for Phase 5 with the other docs.
 - **Rollback Plan**: delete the vendored folder and the two dependency lines.
 
-## Phase 2: Generated views - 📋 Planned
+## Phase 2: Generated views - 🔍 Under Review
 *Incremental Goal: `Repainter.views(mesh, references)` returns six upright RGBA views with exact cameras, from weights in 3dit's cache.*
 
-### Task 2.1: Weights in the model cache - 📋 Planned
+### Task 2.1: Weights in the model cache - ✅ Completed
 *Spec Reference: Functional Requirements (Models), Edge Cases (download fails)*
 
-- [ ] 2.1.1 **Register the three files** - 📋 Planned
+- [x] 2.1.1 **Register the three files** - ✅ Completed
   - *Hint*: `models.registry` and the `SHAPE_MODEL_*` constants; `verify_shape_weights` checks top-level key prefixes from the safetensors header.
   - *Consider*: one `ModelCache` per file: `paint_unet`, `paint_vae`, `paint_dino`. URLs carry the revision `55f8bee0ae030e36641cb08a875d3ae26b2743eb`. Take each SHA-256 once over HTTPS and date the comment, as the others do. The files in `tmp/hy3d-paint/weights/` are that revision's.
   - *Files*: `src/threedit/constants.py`, `src/threedit/models.py`.
@@ -108,24 +123,32 @@ Each phase ends with `bin/test` green and the default path unchanged.
   - **Testing Strategy**:
     - **Unit Testing**: `tests/cli/test_models_cache.py`: a damaged paint file fails verification with the fix-it message and leaves no part file.
     - **Integration Testing**: `tests/cli/test_cli_models_doctor.py`: `3dit models` lists the three files under `repaint`; `models clear` removes them.
+  - **Result** (2026-12-22):
+    - Registry kinds `paint_unet`, `paint_vae`, `paint_dino`, each with the use `repaint`. Cache names: `hunyuan3d-paint-unet.mlx.safetensors`, `hunyuan3d-paint-vae.mlx.safetensors`, `hunyuan3d-paint-dinov2-giant.mlx.safetensors`.
+    - Each SHA-256 was taken from the file in `tmp/hy3d-paint/weights/` and equals the hub's LFS oid for revision `55f8bee` (read from the hub's file listing).
+    - `verify_paint_weights(path, parts)` checks each file's own top-level key prefixes, so one paint file cannot pass as another.
+    - **Loading several**: `C.TOOL_MODELS = {"repaint": (...)}` names the tool's files. `get_tool` gained two lines that hand such a tool to a new method, `_get_bundle`: each missing file downloads under its own name, then the factory gets the three caches as a tuple. `get_tool`'s own body is untouched, to keep the rebase onto the mesh session small. The download note is written twice for now; fold the two after that rebase.
+    - No new test for `models clear`: it removes every file in the folder, and the existing test covers that.
 
-- [ ] 2.1.2 **Check MLX in `doctor`** - 📋 Planned
+- [x] 2.1.2 **Check MLX in `doctor`** - ✅ Completed
   - *Hint*: `doctor._torch` reads the version from package metadata without importing.
   - *Files*: `src/threedit/doctor.py`, `tests/cli/test_cli_models_doctor.py`.
   - **IMPLEMENTATION PLAN**:
     - `_mlx`: present and version, else the reinstall fix. No import, no model load.
+  - **Result** (2026-12-22): done as planned, after the MPS check. An absent paint file reads "the first --repaint downloads it".
 
-### Task 2.2: The `Repainter` - 📋 Planned
+### Task 2.2: The `Repainter` - ✅ Completed
 *Spec Reference: Functional Requirements (References, Views, Pipeline), Technical Constraints (Memory, Privacy)*
 
-- [ ] 2.2.1 **Define `GeneratedViews` and the protocol** - 📋 Planned
+- [x] 2.2.1 **Define `GeneratedViews` and the protocol** - ✅ Completed
   - *Hint*: `contracts.Views` and the tool protocols beside it.
   - *Consider*: a view is an RGBA image, a 3×3 world-to-view rotation, a `surface.Fit` and a weight. Nothing in it names the model.
   - *Files*: `src/threedit/contracts.py`.
   - **IMPLEMENTATION PLAN**:
     - `GeneratedView(rgba, rotation, fit, weight)`; `GeneratedViews(views: tuple[GeneratedView, ...])`; `Repainter` protocol with `views(mesh, references, on_step)` and `release()`.
+  - **Result** (2026-12-22): as planned, plus `name` on each view, for messages. The rotation and fit are in `surface.py`'s terms (x right, y up, larger z nearer the camera; pixel indices), so Phase 3's projector takes them as they are.
 
-- [ ] 2.2.2 **Build `repaint.py`** - 📋 Planned
+- [x] 2.2.2 **Build `repaint.py`** - ✅ Completed
   - *Hint*: `shape.HunyuanShapePredictor`: lazy load, `ModelError` on a damaged file, a step callback. `tmp/hy3d-paint/run.py` shows the call order.
   - *Consider*: the renderer flips and swaps axes and normalizes the mesh (`set_mesh`). Read `mesh_normalize_scale_factor` and `mesh_normalize_scale_center` back from it, and take each view's rotation from the renderer's own view matrix composed with that axis change. Do not derive the rotation again: at ±90° elevation its up vector is settled by rounding.
   - *Files*: `src/threedit/repaint.py` (new), `src/threedit/constants.py`.
@@ -143,11 +166,28 @@ Each phase ends with `bin/test` green and the default path unchanged.
     - **Camera check**: in the same file, with NumPy alone: turn an asymmetric mesh's vertices by each view's rotation, map them through its `Fit`, and mark the pixels hit. Against the renderer's coverage, IoU is above 0.98 for all six views. An L-shaped mesh makes a mirror or a roll fail.
     - **Integration Testing**: `tests/sheet/test_repaint_model.py` (`sheet` marker): a capsule figure and three flat-colored references give six finite views whose coverage matches the mesh's silhouette.
     - **Mocks/Fixtures**: the capsule figure `tests/unit/test_rig.py` builds.
+  - **Result** (2026-12-22). What differs from the plan above, and why:
+    - **Two sizes.** `REPAINT_MAP_PX = 2048` for the maps, `REPAINT_VIEW_PX = 512` for the diffusion and the views. The wrapper downsizes the maps, as in the experiment.
+    - **Alpha** is the 2048 px coverage downsized with a box filter, so it is the share of each pixel the mesh covers, and it lines up with the maps the diffusion saw. Not a 512 px `render_alpha`.
+    - **Camera.** `repaint.camera` takes the renderer's own view matrix and normalization. It folds in the mirror of `set_mesh` and the camera's downward y, so the rotation is a proper one in the mesh frame. The fit uses the pixel-center mapping, carried through the downsize: scale `(2048 − 1) × 512 / 2048 × s / 1.2`, middle 255.5.
+    - **Cache limit.** `load()` sets MLX's 2 GiB cache limit before the weights load, where the port set it. `release()` drops the model, clears the cache and restores MLX's previous limit, so nothing of the paint model's setup outlives it.
+    - **Blank, not non-finite.** The pipeline returns 8-bit images, where non-finite latents show as one flat color. One check covers both: a view whose covered pixels are all one color fails the Job and names the view.
+    - **References** are prepared as the experiment prepared them: the panel centered on a white square with a 5 % margin, 512 px. `paint(mesh, prepared_references)` takes references already prepared; `views` calls it.
+    - **Camera check.** Not IoU: a face seen edge-on sits on the outline and rounds to either side. The test measures the share of 600,000 surface points landing off the coverage (grown one pixel) and the share of fully covered pixels no point reached, and compares the outline's bounding box to the pixel. An exact camera scores 0 and about 0.001. The same camera mirrored or rolled a quarter turn must score above 0.05 off, in every view, or the test fails: it has teeth. A second test checks which side each view looks from.
+    - **Test mesh.** Three arms of different lengths along +X, +Y and +Z, not an L: an L is symmetric from two of the six sides.
+    - Tests: `tests/unit/test_repaint.py` (8; six carry `gpu`), `tests/sheet/test_repaint_model.py` (`sheet`).
 
-### Phase 2 Validation - 📋 Planned
+### Phase 2 Validation - 🔍 Under Review
 - **Acceptance Criteria**: the weights download, verify and list; the camera check passes; `Repainter` reproduces the experiment's six Grandma views (same seed, so the same images within rounding).
 - **Testing Strategy**: `bin/test`, `bin/test sheet`, one manual Grandma run compared with `tmp/hy3d-paint/work/b-three/views-albedo.png`.
 - **Rollback Plan**: remove the registry entries, `repaint.py` and the contracts.
+- **Result (2026-12-22)**: awaiting the owner's approval.
+  - Grandma run: `HunyuanRepainter.paint` on `b-three/white_mesh_remesh.obj` (39,849 faces) with the experiment's three references. All six views equal `b-three/view-{0..5}.png`: largest pixel difference 0. Paint 294.5 s (maps, 15 steps at 16 to 22 s, decode), MLX peak 29.50 GB, 0 GB active after `release()`.
+  - Tests: `bin/lint` clean. `bin/test` 422 passed. `bin/test gpu` 22 passed. `tests/sheet/test_repaint_model.py` 1 passed in 291.9 s (weights linked from `tmp/hy3d-paint/weights/`, nothing downloaded).
+  - Rebased onto main `398572b` (0.1.6, `--size`). No code conflict. The body's faces now come from `--size` (8k to 500k, `C.BODY_SIZES`), simplified by `rig.simplify(..., gentle=True)`.
+  - For Phase 3 and 4: the views are generated from a 40k-face map mesh by the library's default decimation. The body at `--size l` is a different 40k mesh (gentle decimation), and `full`/`xl` are denser. Texels of the body project into the views by position, so the meshes need not match, but a texel can sit up to the decimation error off the map mesh's surface. Phase 3's depth tolerance covers this; check it at `--size full`.
+  - For Phase 4: a view upscaled 4× shares the 2048 px map grid (index' = 4i + 1.5), so the 2048 px coverage can serve as the upscaled alpha.
+  - `Job.release_gpu` releases every tool after each Job, so the paint model reloads per sheet (0.1 s from a warm disk cache).
 
 ## Phase 3: Exact-camera coloring - 📋 Planned
 *Incremental Goal: `surface.color_points` colors any points from `GeneratedViews`. The panel path gives the same numbers as before.*

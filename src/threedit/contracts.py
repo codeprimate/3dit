@@ -14,11 +14,13 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 from threedit import constants as C
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     import numpy as np
     import trimesh
     from sharp.utils.gaussians import Gaussians3D, SceneMetaData
+
+    from threedit.surface import Fit
 
 # SHARP's prediction: tensors on the CPU at rest.
 type Scene = tuple[Gaussians3D, SceneMetaData]
@@ -246,6 +248,40 @@ class PoseDetector(Protocol):
         ...
 
     def release(self) -> None: ...
+
+
+@dataclass(frozen=True)
+class GeneratedView:
+    """One generated view of a mesh, with the exact camera that drew it."""
+
+    name: str  # "front", "left", ...: for messages
+    rgba: np.ndarray  # (H, W, 4) uint8; alpha is the mesh's coverage of each pixel
+    rotation: np.ndarray  # (3, 3) mesh frame to view: x right, y up, larger z nearer the camera
+    fit: Fit  # view-space x, y to this image's pixels
+    weight: float  # this view's say where several see a point
+
+
+@dataclass(frozen=True)
+class GeneratedViews:
+    """A mesh's generated views, in the paint model's order."""
+
+    views: tuple[GeneratedView, ...]
+
+
+class Repainter(Protocol):
+    def views(
+        self,
+        mesh: trimesh.Trimesh,
+        references: Sequence[np.ndarray],
+        on_step: StepCallback | None = None,
+    ) -> GeneratedViews:
+        """Views of `mesh` (+Y up, the front toward +Z) painted to match `references`:
+        (H, W, 4) uint8 crops of the same figure, the front first."""
+        ...
+
+    def release(self) -> None:
+        """Drop the model and return its memory."""
+        ...
 
 
 class UsageError(Exception):
