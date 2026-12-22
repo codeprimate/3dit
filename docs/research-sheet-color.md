@@ -155,14 +155,14 @@ Trade-offs: generated pixels, not the artist's; several more GB of weights and l
 
 #### Survey, 2026-12-18: what runs on the M1 Max (64 GB)
 
-Not run yet; the owner chose to refine the landmark warp first. Claims below come from project READMEs and papers and are unverified on this machine.
+Claims below come from project READMEs and papers. The pick was run on 2026-12-22 (results under "Run" below); the rest is unverified on this machine.
 
 **Pick: Hunyuan3D-Paint 2.1 in MLX** (`dgrauet/Hunyuan3D-2.1-mlx`, a full port numerically matched to PyTorch).
 - **Mesh-aligned by construction:** it generates views from the mesh's normal and position maps. The default views are at 0/90/180/270° plus top and bottom, the sheet's own angles.
 - **Several references:** the pipeline takes a list of images (`N_ref = images_vae.shape[1]`, with DINO tokens concatenated). Reference attention carries no camera pose, so front, side and rear inform identity and colors but don't pin which view gets what.
 - **Cost:**
   - About 9 min for 6 views at 512 px on an M2 Pro (port README). A Swift/MLX port reports 231–344 s and about 39 GB peak.
-  - Estimate for an M1 Max: 6–12 min.
+  - Measured on the M1 Max: under 5 min (see "Run" below).
   - Weights: about 2B UNet, DINOv2-giant and RealESRGAN.
 - **Use MLX, not PyTorch MPS:** without flash attention, the MPS port tops out at 6 views × 256 px (512 px would need a 67 GiB attention matrix).
 - **Risks:**
@@ -188,6 +188,22 @@ Not run yet; the owner chose to refine the landmark warp first. Claims below com
 - (c) (b) with each real panel warped onto the generated view at its angle (landmarks or a dense matcher such as RoMa), baked in weighted by facing, and generated views filling the rest. That ends the mirrored hidden side.
 
 Judge on contact sheets (second face at 45°, hidden side, unseen areas, fidelity to the panels) with time and peak memory.
+
+#### Run, 2026-12-22: (a) and (b) on the Grandma sheet
+
+Port commit `13c70e4`, 6 views × 512 px, the 3dit 0.1.2 body mesh (39,849 faces), M1 Max. Scripts and outputs are in `tmp/hy3d-paint/` (untracked).
+
+| | (a) front reference | (b) front, side, rear |
+|---|---|---|
+| Diffusion | 217 s | 226 s |
+| End to end | 4m42s | 4m52s |
+| MLX peak memory | 15.3 GB | 29.5 GB |
+
+- **Mesh frame:** 3dit's body loads facing the port's 0° camera as is.
+- **Consistency:** one face from every angle, clean robe, hands and legs, no patches or ghosts at 45°. This is what the real-panel blend lacks.
+- **Fidelity:** worse than the panels wherever a panel sees the surface. Terry cloth becomes smooth, skin turns orange, tortoiseshell frames turn dark, and the side and rear hair is grey mush with the curlers gone.
+- **Several references:** the wrapper passes the diffusion only the first reference, as upstream does. Passing all three (b) pulls tones toward the sheet (paler skin, brown frames) but restores no side or rear detail, as predicted: references carry no pose.
+- **Verdict:** the owner prefers it to the real-panel paint: consistency matters more than panel detail, which was weak to begin with. It is the candidate sheet painter. Losing side and rear detail is the known cost; an image-edit model could sharpen the generated views against the panels later.
 
 ## Recommendation
 
