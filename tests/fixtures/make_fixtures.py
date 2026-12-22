@@ -134,6 +134,8 @@ def sheets() -> None:
     sheet((800, 500), basic, (0, 0, 0, 0)).save(HERE / "sheet_alpha.png")
     right = [(front, 40, 50), (figure("side", h, "right"), 330, 50), (back, 560, 50)]
     sheet((800, 500), right).convert("RGB").save(HERE / "sheet_right.png")
+    four = [*right, (side, 790, 50)]  # front, right, rear, left: the rear is not last
+    sheet((1030, 500), four).convert("RGB").save(HERE / "sheet_four.png")
     offsets = [
         (figure("front", 420), 30, 10),
         (figure("side", 340), 300, 140),

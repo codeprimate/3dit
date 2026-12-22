@@ -16,13 +16,15 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from threedit import constants as C
-from threedit.contracts import Landmarks
+from threedit.contracts import Landmarks, Views
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from threedit.contracts import PersonDetector, PoseEstimator
     from threedit.models import ModelCache
+    from threedit.sheet import Component
 
 
 def _session(model: str | bytes):
@@ -178,3 +180,42 @@ def detect(rgba: np.ndarray, person: PersonDetector, pose: PoseEstimator) -> Lan
         return None
     points, scores = max(found, key=lambda kp: float(kp[1].mean()))
     return Landmarks(points - pad, scores)
+
+
+def once(find: Callable[[np.ndarray], Landmarks | None]) -> Callable[..., Landmarks | None]:
+    """`find`, run once per sheet component: telling the views apart and coloring them
+    ask for the same panel's landmarks."""
+    known: dict[tuple[int, int, int, int], Landmarks | None] = {}
+
+    def marks_of(component: Component) -> Landmarks | None:
+        if component.bbox not in known:
+            known[component.bbox] = find(component.rgba)
+        return known[component.bbox]
+
+    return marks_of
+
+
+def views_of(
+    found: list[Component],
+    is_body: list[bool],
+    marks_of: Callable[[Component], Landmarks | None],
+) -> tuple[Views, int] | None:
+    """The sheet's views with their landmarks, and how many components are extras. None:
+    fewer than three full-body views."""
+    from threedit import sheet
+
+    got = sheet.assign(found, is_body, lambda c: sheet.profile_facing(c.rgba[..., 3], marks_of(c)))
+    if got is None:
+        return None
+    other = got.other_side
+    views = Views(
+        got.front.rgba,
+        got.side.rgba,
+        got.rear.rgba,
+        got.side_label or sheet.side_guess(sheet.toes_score(got.side.rgba[..., 3])),
+        marks_of(got.front),
+        marks_of(got.side),
+        None if other is None else other.rgba,
+        None if other is None else marks_of(other),
+    )
+    return views, got.extras

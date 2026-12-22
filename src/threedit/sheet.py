@@ -1,7 +1,8 @@
 """Character-sheet recognition, pure NumPy and SciPy: is this a sheet, and which crops are
 the front, side and rear views.
 
-A sheet holds one full-body front, side and rear view, left to right. It may hold extras
+A sheet holds one full-body front, side and rear view, left to right, or four views: the
+front first, then both sides and the rear in any order. It may hold extras
 anywhere (a face close-up, a prop), and nothing about size, height or spacing is assumed.
 Which crops are full-body views is the classifier's call (classify.py); this module only
 finds the crops and puts the bodies in order.
@@ -10,10 +11,19 @@ finds the crops and puts the bodies in order.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from threedit import constants as C
+from threedit.contracts import OPPOSITE
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from threedit.contracts import Landmarks, SideLabel
+
+NOSE, EARS = 0, (3, 4)  # COCO-WholeBody keypoints
 
 
 @dataclass(frozen=True)
@@ -33,7 +43,9 @@ class Assignment:
     front: Component
     side: Component
     rear: Component
-    extras: int  # components that are not one of the three views
+    extras: int  # components that are not one of the views
+    other_side: Component | None = None  # the side facing the other way, when drawn
+    side_label: SideLabel | None = None  # which way `side` faces, when both are drawn
 
 
 def _open(mask: np.ndarray, length: int, axis: int) -> np.ndarray:
@@ -204,13 +216,45 @@ def components(pixels: np.ndarray, alpha: np.ndarray) -> list[Component]:
     return sorted(found, key=lambda c: c.center_x)
 
 
-def assign(found: list[Component], is_body: list[bool]) -> Assignment | None:
-    """The three left-most full-body views are front, side and rear. None: fewer than three."""
+def assign(
+    found: list[Component],
+    is_body: list[bool],
+    facing: Callable[[Component], SideLabel | None],
+) -> Assignment | None:
+    """The left-most full-body view is the front. Among the next three, two profiles facing
+    opposite ways are the sides and the third is the rear, in any order. Without such a pair
+    the second and third are side and rear. None: fewer than three views.
+
+    `facing` says which way a profile faces (None: not a profile); only a fourth view asks."""
     bodies = sorted((c for c, b in zip(found, is_body, strict=True) if b), key=lambda c: c.center_x)
     if len(bodies) < C.SHEET_MIN_FIGURES:
         return None
     front, side, rear = bodies[:3]
+    if len(bodies) > C.SHEET_MIN_FIGURES:
+        views = bodies[1:4]
+        faces = [facing(c) for c in views]
+        for a, b, r in ((0, 1, 2), (0, 2, 1), (1, 2, 0)):
+            way = faces[a]
+            if way is not None and faces[b] == OPPOSITE[way] and faces[r] is None:
+                return Assignment(front, views[a], views[r], len(found) - 4, views[b], way)
     return Assignment(front, side, rear, extras=len(found) - 3)
+
+
+def profile_facing(alpha: np.ndarray, marks: Landmarks | None) -> SideLabel | None:
+    """Which way a side view faces, or None for a front, rear or three-quarter view.
+
+    In profile the nose is far out from both ears, which nearly coincide; from the front or
+    rear it lies between them. A figure without a face to mark falls back on its toes."""
+    face = [NOSE, *EARS]
+    if marks is None or (marks.scores[face] < C.SHEET_LANDMARK_MIN_SCORE).any():
+        score = toes_score(alpha)
+        return side_guess(score) if abs(score) >= C.TOES_MIN_SCORE else None
+    nose, ear_a, ear_b = marks.points[face, 0]
+    out = nose - (ear_a + ear_b) / 2
+    share = abs(out) / max(abs(out) + abs(ear_a - ear_b), 1e-9)
+    if share < C.SHEET_PROFILE_MIN_SHARE:
+        return None
+    return "right" if out > 0 else "left"
 
 
 def toes_score(alpha: np.ndarray) -> float:
@@ -236,6 +280,6 @@ def toes_score(alpha: np.ndarray) -> float:
     return (foot - shin) / width
 
 
-def side_guess(score: float) -> str:
+def side_guess(score: float) -> SideLabel:
     """The toes test's answer: `left` or `right` (left when it can't tell)."""
     return "right" if score >= C.TOES_MIN_SCORE else "left"

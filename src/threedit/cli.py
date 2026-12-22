@@ -29,6 +29,7 @@ from threedit.contracts import (
     FocalEstimate,
     Job,
     JobError,
+    Landmarks,
     OptimizeLevel,
     Options,
     PersonDetector,
@@ -85,7 +86,8 @@ Usage
   A .ply can stand in for its image.
 
   A character sheet shows one character's full-body front, side and rear views,
-  left to right, on a plain background; other panels (a face, a prop) are ignored.
+  left to right, on a plain background. A second side view, facing the other way, is
+  used too; other panels (a face, a prop) are ignored.
   3dit spots sheets by itself. The first sheet downloads about 7.4 GB of models.
 
 Formats (-f, --format)
@@ -402,12 +404,12 @@ class _Run:
         return the_scene, note, "photo"
 
     def find_views(self, name: str, img: SourceImage) -> tuple[Views, int] | None:
-        """The sheet's front, side and rear views, or None for a photo.
+        """The sheet's front, side (one or both) and rear views, or None for a photo.
 
         With --as sheet, an image that is not a sheet fails the Job instead.
         """
 
-        from threedit import sheet
+        from threedit import landmarks, sheet
 
         forced = self.options.as_kind == "sheet"
         self.rep.step(name, "looking for a character sheet")
@@ -430,8 +432,10 @@ class _Run:
         is_body = classifier.is_body([c.rgba for c in found]) if found else []  # type: ignore[union-attr]
         for c, body in zip(found, is_body, strict=True):
             log.debug("%s: component %s %s", name, c.bbox, "body" if body else "extra")
-        views = sheet.assign(found, is_body)
-        if views is None:
+        got = landmarks.views_of(
+            found, is_body, landmarks.once(lambda rgba: self.find_landmarks(name, rgba))
+        )
+        if got is None:
             if forced:
                 raise JobError(NOT_A_SHEET.format(n=sum(is_body)))
             self.rep.end_pipeline(name)
@@ -439,30 +443,23 @@ class _Run:
             n = sum(is_body)
             self.photo_note = f"not a character sheet ({n} full-body view{'s' if n != 1 else ''})"
             return None
-        front_marks, side_marks = self.find_landmarks(name, views.front.rgba, views.side.rgba)
-        ignored = f", {views.extras} extra{'s' if views.extras != 1 else ''} ignored"
-        self.pipe.done("front · side · rear" + (ignored if views.extras else ""))
-        guess = sheet.side_guess(sheet.toes_score(views.side.rgba[..., 3]))
-        log.debug("%s: toes test says the side view faces %s", name, guess)
-        found_views = Views(
-            views.front.rgba, views.side.rgba, views.rear.rgba, guess, front_marks, side_marks
-        )
-        return found_views, views.extras
+        views, extras = got
+        shown = "front · side · rear" if views.other_side is None else "front · both sides · rear"
+        ignored = f", {extras} extra{'s' if extras != 1 else ''} ignored"
+        self.pipe.done(shown + (ignored if extras else ""))
+        log.debug("%s: the side view seems to face %s", name, views.side_label)
+        return got
 
-    def find_landmarks(self, name: str, front: np.ndarray, side: np.ndarray) -> tuple:
-        """The front and side panels' landmarks (each None when no figure is found)."""
+    def find_landmarks(self, name: str, panel: np.ndarray) -> Landmarks | None:
+        """One panel's landmarks, or None when no figure is found."""
         from threedit import landmarks
 
         person = self.get_tool("person", name)
         pose = self.get_tool("landmarks", name)
         self.rep.step(name, "finding faces and joints")
-        found = tuple(
-            landmarks.detect(panel, person, pose)  # type: ignore[arg-type]
-            for panel in (front, side)
-        )
-        for panel, marks in zip(("front", "side"), found, strict=True):
-            log.debug("%s: %s landmarks %s", name, panel, "found" if marks else "not found")
-        return found
+        marks = landmarks.detect(panel, person, pose)  # type: ignore[arg-type]
+        log.debug("%s: landmarks %s", name, "found" if marks else "not found")
+        return marks
 
     def output_stages(self) -> tuple[tuple[str, str, float], ...]:
         """This run's output stages, with their typical seconds: -f glb's body is three
@@ -510,7 +507,8 @@ class _Run:
         pipe.start("color")
         placed, side, cameras = surface.build(mesh, sharp_views)
         log.debug("%s: side view faces %s", name, side)
-        pipe.done(f"side view faces {side}")
+        both = views.other_side is not None
+        pipe.done("from four views" if both else f"side view faces {side}")
         pipe.start("rig")
         the_rig, why = self.rig_for(name, mesh, placed)
         self.made = _Made(mesh, placed, the_rig, why, sharp_views, side, cameras)
@@ -525,7 +523,8 @@ class _Run:
         what = "sheet replaced" if existing is not None else "sheet"
         ignored = f" · {extras} extra{'s' if extras != 1 else ''} ignored" if extras else ""
         rigged = " · rigged" if the_rig is not None else ""
-        return the_scene, f"{what} · side faces {side}{rigged}{ignored}"
+        sides = "both sides" if both else f"side faces {side}"
+        return the_scene, f"{what} · {sides}{rigged}{ignored}"
 
     def rig_for(self, name: str, mesh: trimesh.Trimesh, placed: Placed) -> tuple[Rig | None, str]:
         """The figure's rig, or None and the quality gate's reason (logged for --verbose).

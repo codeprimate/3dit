@@ -230,33 +230,28 @@ def within_limit(label: str, share: float) -> bool:
     return share <= _limit(label)
 
 
-def _mirrored(marks: Landmarks, width: int) -> Landmarks:
-    from threedit.contracts import Landmarks
-
-    points = marks.points.copy()
-    points[:, 0] = width - 1 - points[:, 0]
-    return Landmarks(points, marks.scores)
-
-
 def attach(
     points: np.ndarray, views: Views, side: SideLabel, cameras: dict[str, Registration]
 ) -> dict[str, Registration]:
-    """`cameras` with the side panel's and its mirror's lookup warps, when both panels have
+    """`cameras` with both sides' lookup warps (a side the sheet does not draw is the other's
+    mirror), when the panels have
     landmarks and some group's shift stays within its limit. Otherwise `cameras` as they are."""
     from threedit.surface import OPPOSITE
 
-    if views.front_marks is None or views.side_marks is None:
+    opposite, opposite_marks = views.opposite()
+    if views.front_marks is None or (views.side_marks is None and opposite_marks is None):
         log.debug("landmark warp: no landmarks")
         return cameras
     other = OPPOSITE[side]
-    width = views.side.shape[1]
     front = _View(points, cameras["front"])
     panels = {
         side: (views.side_marks, views.side[..., 3]),
-        other: (_mirrored(views.side_marks, width), np.ascontiguousarray(views.side[:, ::-1, 3])),
+        other: (opposite_marks, opposite[..., 3]),
     }
     built = {}
     for view, (marks, alpha) in panels.items():
+        if marks is None:
+            continue
         b = build(front, _View(points, cameras[view]), views.front_marks, marks, alpha)
         if b is not None:
             built[view] = b

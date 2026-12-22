@@ -19,6 +19,8 @@ def _views(marks: bool = True) -> Views:
         "right",
         front_marks=lm,
         side_marks=None,
+        other_side=_panel(m, 270, (255, 255, 0)),
+        other_marks=lm,
     )
 
 
@@ -26,12 +28,13 @@ def test_panels_and_landmarks_scale_together():
     """Guards landmarks left in the original pixels, which would warp the wrong features."""
     views = _views()
     up = upscale.upscale_views(views, FakeUpscaler(scale=3))
-    for field in ("front", "side", "rear"):
+    for field in ("front", "side", "rear", "other_side"):
         h, w = getattr(views, field).shape[:2]
         assert getattr(up, field).shape == (3 * h, 3 * w, 4)
         assert getattr(up, field).dtype == np.uint8
     assert np.array_equal(up.front_marks.points, views.front_marks.points * 3)
     assert np.array_equal(up.front_marks.scores, views.front_marks.scores)
+    assert np.array_equal(up.other_marks.points, views.other_marks.points * 3)
     assert up.side_marks is None and up.side_label == "right"
 
 

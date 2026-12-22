@@ -92,7 +92,7 @@ def surface_from_scene(means: np.ndarray, quats: np.ndarray) -> tuple[np.ndarray
 
 @dataclass(frozen=True)
 class ViewScore:
-    view: str  # "front", "back", or the side the side panel shows
+    view: str  # "front", "back", or the side a side panel shows
     saved: Error | None  # the scene's colors as saved, against this panel
     reproduce: Error  # the current coloring, from every view
     held_out: Error  # the current coloring, without this panel
@@ -117,6 +117,8 @@ def score(
     hands = hand.build(points, views, side, cameras)
     full = surface.color_points(points, normals, views, side, cameras, hands=hands)
     panels = {"front": views.front, side: views.side, "back": views.rear}
+    if views.other_side is not None:
+        panels[surface.OPPOSITE[side]] = views.other_side
     scores = []
     for view, rgba in panels.items():
         cam = cameras[view]
@@ -157,15 +159,13 @@ def find_views(
             alpha = sheet.add_missed_shapes(alpha, plain)
             alpha = sheet.drop_open_background(alpha, img.pixels)
     found = sheet.components(img.pixels, alpha)
-    assigned = sheet.assign(found, classifier.is_body([c.rgba for c in found]) if found else [])
-    if assigned is None:
-        return None
-    guess = sheet.side_guess(sheet.toes_score(assigned.side.rgba[..., 3]))
-    marks = (None, None)
-    if person is not None and pose is not None:
-        panels = (assigned.front, assigned.side)
-        marks = tuple(landmarks.detect(c.rgba, person, pose) for c in panels)
-    return Views(assigned.front.rgba, assigned.side.rgba, assigned.rear.rgba, guess, *marks)  # type: ignore[arg-type]
+    is_body = classifier.is_body([c.rgba for c in found]) if found else []
+    if person is None or pose is None:
+        marks_of = landmarks.once(lambda rgba: None)
+    else:
+        marks_of = landmarks.once(lambda rgba: landmarks.detect(rgba, person, pose))
+    got = landmarks.views_of(found, is_body, marks_of)
+    return None if got is None else got[0]
 
 
 def check_scene(ply: Path, img: SourceImage) -> None:

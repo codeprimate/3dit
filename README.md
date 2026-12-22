@@ -66,7 +66,7 @@ How runs behave:
 
 ## Character sheets
 
-A character sheet shows one character three times, side by side on a plain background: full-body front, side and rear views, in that order from left to right. Views may differ in size and height. Other panels, such as a face close-up or a prop, may sit anywhere; 3dit ignores them and says how many it ignored.
+A character sheet shows one character three times, side by side on a plain background: full-body front, side and rear views, in that order from left to right. A sheet may also show both sides: front first, then the two sides and the rear in any order. 3dit then shapes and paints each side from its own view. Views may differ in size and height. Other panels, such as a face close-up or a prop, may sit anywhere; 3dit ignores them and says how many it ignored.
 
 ```
 ✓ hero.png  hero.html  16.5 MB  2m45s  sheet · side faces left · 1 extra ignored
@@ -74,13 +74,13 @@ A character sheet shows one character three times, side by side on a plain backg
 
 3dit spots a sheet on its own: a quick look for three or more separate figures on a plain background, then a check that three of them are full-body views. Anything else is a photo. `--as photo` skips the check; `--as sheet` fails an image that has no three full-body views.
 
-From a sheet, [Hunyuan3D-2mv](https://github.com/Tencent-Hunyuan/Hunyuan3D-2) builds the character's shape from the three views, then 3dit paints it with the sheet's own colors. The page turns all the way around, and `-f mp4` or `-f webm` is a seamless 360° turntable. `--angle` and `--focal` do not apply.
+From a sheet, [Hunyuan3D-2mv](https://github.com/Tencent-Hunyuan/Hunyuan3D-2) builds the character's shape from the three or four views, then 3dit paints it with the sheet's own colors. The page turns all the way around, and `-f mp4` or `-f webm` is a seamless 360° turntable. `--angle` and `--focal` do not apply.
 
 - **Time:** about 3 minutes per new sheet on an M1 Max, with a progress bar and the time left. The scene is reused after that, like a photo's: a page or video takes seconds.
 - **First sheet:** downloads 7.4 GB: the shape model (4.9 GB), a view classifier (1.7 GB), a background remover (176 MB), a person detector (202 MB) and landmark model (134 MB) that line the side view's face up with the front's, an upscaler (67 MB) that sharpens the paint, and a pose model (186 MB) that rigs the figure.
 - **Motion:** 3dit rigs the figure when it can. Its page breathes, turns its head toward you, and plays a few poses and motion-capture clips from the Motion section of the panel. A figure it cannot rig (a creature, say) stays still, and `--verbose` says why. Big motions can stretch loose clothing, such as a cape.
 - **Memory:** shaping peaks at 18–34 GB of the Mac's shared memory. 3dit keeps one large model loaded at a time.
-- **Colors:** each view is upscaled 4x (RealESRGAN) before painting, so eyes, brows and lips stay crisp. The side not shown on the sheet is painted from the side view, mirrored. On a photoreal sheet, the side view's face is first moved onto the front view's by matched landmarks (eyes, brows, mouth, chin), so the face stays single as the figure turns. Anime sheets draw profiles too far from their fronts for this, and are left as drawn.
+- **Colors:** each view is upscaled 4x (RealESRGAN) before painting, so eyes, brows and lips stay crisp. A side not shown on the sheet is painted from the other side view, mirrored. On a photoreal sheet, the side view's face is first moved onto the front view's by matched landmarks (eyes, brows, mouth, chin), so the face stays single as the figure turns. Anime sheets draw profiles too far from their fronts for this, and are left as drawn.
 - **Transparent PNGs:** a sheet with its own transparency skips the background remover.
 
 ## Models for Pusherbot

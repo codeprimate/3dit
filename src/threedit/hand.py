@@ -96,10 +96,12 @@ def region(rgba: np.ndarray, marks: Landmarks) -> np.ndarray | None:
 
 def regions(views: Views, side: SideLabel) -> dict[str, np.ndarray]:
     """Every view's drawn hand, by view name, from the panels whose landmarks were found: the
-    front, the side the sheet shows, and the unseen side as that panel mirrored."""
+    front, each side the sheet shows, and an unseen side as the seen one mirrored."""
     from threedit.surface import OPPOSITE
 
-    panels = (("front", views.front, views.front_marks), (side, views.side, views.side_marks))
+    panels = [("front", views.front, views.front_marks), (side, views.side, views.side_marks)]
+    if views.other_side is not None:
+        panels.append((OPPOSITE[side], views.other_side, views.other_marks))
     found = {}
     for view, rgba, marks in panels:
         if marks is None:
@@ -107,15 +109,30 @@ def regions(views: Views, side: SideLabel) -> dict[str, np.ndarray]:
         drawn = region(rgba, marks)
         if drawn is not None:
             found[view] = drawn
-    if side in found:
+    if views.other_side is None and side in found:
         found[OPPOSITE[side]] = np.ascontiguousarray(found[side][:, ::-1])
     return found
 
 
 def arm_regions(views: Views, side: SideLabel, radius: float) -> dict[str, np.ndarray]:
-    """The near arm the side panel draws, by view (that side, and the unseen one mirrored):
+    """The near arm each side panel draws, by view (an unseen side is the seen one mirrored)."""
+    from threedit.surface import OPPOSITE
+
+    other = OPPOSITE[side]
+    seen = _arm_region(views.side, views.side_marks, side, radius)
+    if views.other_side is None:
+        drawn = None if seen is None else np.ascontiguousarray(seen[:, ::-1])
+    else:
+        drawn = _arm_region(views.other_side, views.other_marks, other, radius)
+    return {view: arm for view, arm in ((side, seen), (other, drawn)) if arm is not None}
+
+
+def _arm_region(
+    rgba: np.ndarray, marks: Landmarks | None, side: SideLabel, radius: float
+) -> np.ndarray | None:
+    """The near arm in the panel that shows `side`:
     its landmarks from the middle of the upper arm to the wrist, C.SHEET_ARM_WIDEN times
-    `radius` (a share of the height) to each side, and the hand's hull, dilated. Empty when
+    `radius` (a share of the height) to each side, and the hand's hull, dilated. None when
     its landmarks score too low.
 
     `region` finds a bare hand by its skin. This one holds a sleeve and a glove as well: a
@@ -123,15 +140,12 @@ def arm_regions(views: Views, side: SideLabel, radius: float) -> dict[str, np.nd
     would wear a copy of the arm."""
     from PIL import Image, ImageDraw
 
-    from threedit.surface import OPPOSITE
-
-    marks = views.side_marks
     if marks is None:
-        return {}
+        return None
     arm, (i, j) = ARMS[side], HANDS[0 if side == "right" else 1]
     if min(marks.scores[list(arm)].min(), marks.scores[i:j].min()) < C.SHEET_LANDMARK_MIN_SCORE:
-        return {}
-    alpha = views.side[..., 3] > C.SHEET_ALPHA_CUTOFF
+        return None
+    alpha = rgba[..., 3] > C.SHEET_ALPHA_CUTOFF
     height = np.ptp(np.nonzero(alpha.any(axis=1))[0])
     shoulder, elbow, wrist = marks.points[list(arm)]
     drawn = Image.new("L", alpha.shape[::-1], 0)
@@ -148,8 +162,7 @@ def arm_regions(views: Views, side: SideLabel, radius: float) -> dict[str, np.nd
     if hull:
         brush.polygon([tuple(p) for p in hull], fill=1)
         stroke([*hull, hull[0]], C.SHEET_HAND_HULL_DILATE * height)
-    found = np.asarray(drawn) > 0
-    return {side: found, OPPOSITE[side]: np.ascontiguousarray(found[:, ::-1])}
+    return np.asarray(drawn) > 0
 
 
 def hand_points(points: np.ndarray, camera: Registration, drawn: np.ndarray) -> np.ndarray:

@@ -9,7 +9,7 @@ import pytest
 from fakes import Cli, FakeClassifier, FakeShapePredictor
 
 from threedit import constants as C
-from threedit import page, scene
+from threedit import page, scene, sheet
 
 
 @pytest.fixture
@@ -88,6 +88,17 @@ def test_right_facing_side_view_is_labeled_right(cli):
     """Guards a mirrored side view painted onto the wrong side of the figure."""
     cli.run(cli.image("hero.png", "sheet_right.png"))
     assert cli.sheet_tools["shape"].calls[0].side_label == "right"
+
+
+def test_four_view_sheet_uses_both_sides(cli):
+    """Guards a second side view being dropped, or a turnaround's rear being taken for it."""
+    r = cli.run(cli.image("hero.png", "sheet_four.png"))
+    assert r.code == 0, r.err
+    assert "sheet · both sides" in r.err and "ignored" not in r.err
+    views = cli.sheet_tools["shape"].calls[0]
+    assert views.side_label == "right" and views.other_side is not None
+    assert sheet.toes_score(views.side[..., 3]) > 0 > sheet.toes_score(views.other_side[..., 3])
+    assert len(cli.sheet_tools["upscale"].calls) == 4
 
 
 def test_transparent_sheet_skips_the_segmenter(cli):

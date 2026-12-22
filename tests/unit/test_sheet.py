@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from threedit import imaging, sheet
+from threedit.contracts import Landmarks
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 
@@ -81,13 +82,65 @@ def test_components_left_to_right(name, n):
     assert all(c.rgba.shape[2] == 4 for c in found)
 
 
+def _never(_component):
+    raise AssertionError("a three-view sheet needs no landmarks to order its views")
+
+
+@pytest.mark.parametrize(
+    ("faces", "side", "rear", "other"),
+    [
+        (["left", "right", None], 1, 3, 2),  # front, left, right, rear
+        (["right", None, "left"], 1, 2, 3),  # a turnaround: front, right, rear, left
+        ([None, "left", "right"], 2, 1, 3),
+        (["left", None, None], 1, 2, None),  # a fourth pose, not a side: an extra
+        (["left", "left", None], 1, 2, None),  # the same side twice is no pair
+    ],
+)
+def test_a_fourth_view_is_used_only_as_the_opposite_side(faces, side, rear, other):
+    """Guards a second side taken for the rear, and an extra pose taken for a side."""
+    crop = np.zeros((4, 2, 4), np.uint8)
+    found = [sheet.Component((10 * i, 0, 10 * i + 2, 4), crop) for i in range(4)]
+    way = {id(c): f for c, f in zip(found[1:], faces, strict=True)}
+    got = sheet.assign(found, [True] * 4, lambda c: way[id(c)])
+    assert got is not None and got.front is found[0]
+    assert got.side is found[side] and got.rear is found[rear]
+    assert got.other_side is (None if other is None else found[other])
+    assert got.extras == (1 if other is None else 0)
+
+
+@pytest.mark.parametrize(
+    ("nose", "ears", "expected"),
+    [
+        (0, (100, 110), "left"),
+        (200, (100, 110), "right"),
+        (105, (50, 160), None),  # front or rear: between the ears
+        (170, (60, 150), None),  # three-quarter: out, but the ears are far apart
+    ],
+)
+def test_a_profile_is_told_by_its_nose_and_ears(nose, ears, expected):
+    """Guards a rear or three-quarter view being fed to the shape model as a side."""
+    points = np.zeros((133, 2))
+    points[[0, 3, 4], 0] = (nose, *ears)
+    alpha = np.zeros((10, 10), np.uint8)
+    assert sheet.profile_facing(alpha, Landmarks(points, np.ones(133))) == expected
+
+
+def test_a_figure_without_a_face_is_read_by_its_toes():
+    """Guards creatures, which have no landmarks, losing their second side."""
+    side = np.asarray(imaging.load_image(FIXTURES / "views_side.png").alpha)
+    front = np.asarray(imaging.load_image(FIXTURES / "views_front.png").alpha)
+    assert sheet.profile_facing(side, None) == "left"
+    assert sheet.profile_facing(side[:, ::-1], None) == "right"
+    assert sheet.profile_facing(front, None) is None
+
+
 def test_assign_takes_the_three_leftmost_bodies_and_counts_extras():
     """The face blob between side and rear must not displace the rear view."""
     pixels, alpha = _alpha("sheet_extras.png")
     found = sheet.components(pixels, alpha)
     is_body = [c.rgba.shape[0] > 2 * c.rgba.shape[1] for c in found]
-    got = sheet.assign(found, is_body)
-    assert got is not None and got.extras == 2
+    got = sheet.assign(found, is_body, lambda c: sheet.profile_facing(c.rgba[..., 3], None))
+    assert got is not None and got.extras == 2 and got.other_side is None  # nor is the sword
     assert got.front.center_x < got.side.center_x < got.rear.center_x
     assert all(v.rgba.shape[0] > 2 * v.rgba.shape[1] for v in (got.front, got.side, got.rear))
 
@@ -95,13 +148,13 @@ def test_assign_takes_the_three_leftmost_bodies_and_counts_extras():
 def test_assign_with_fewer_than_three_bodies_is_none():
     pixels, alpha = _alpha("sheet_basic.png")
     found = sheet.components(pixels, alpha)
-    assert sheet.assign(found, [True, True, False]) is None
+    assert sheet.assign(found, [True, True, False], _never) is None
 
 
 def test_offsets_do_not_matter():
     """Views at different heights and sizes still come out in order."""
     pixels, alpha = _alpha("sheet_offsets.png")
-    got = sheet.assign(sheet.components(pixels, alpha), [True, True, True])
+    got = sheet.assign(sheet.components(pixels, alpha), [True, True, True], _never)
     assert got is not None
     assert got.front.bbox[3] - got.front.bbox[1] > got.side.bbox[3] - got.side.bbox[1]
 

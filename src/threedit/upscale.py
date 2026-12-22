@@ -43,6 +43,8 @@ def upscale_views(views: Views, upscaler: Upscaler) -> Views:
         rear=upscale_panel(views.rear, upscaler),
         front_marks=_scaled(views.front_marks, s),
         side_marks=_scaled(views.side_marks, s),
+        other_side=None if views.other_side is None else upscale_panel(views.other_side, upscaler),
+        other_marks=_scaled(views.other_marks, s),
     )
 
 

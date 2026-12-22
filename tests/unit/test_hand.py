@@ -1,6 +1,8 @@
 """The drawn hand: the region a panel draws it in, the points that may read it, and the body
 that may not."""
 
+import dataclasses
+
 import numpy as np
 import trimesh
 from PIL import Image, ImageDraw
@@ -141,5 +143,8 @@ def test_the_body_may_not_read_a_drawn_sleeve_or_glove():
     assert found["left"][100, 20] and found["left"][130, 20]  # the sleeve, then the glove
     assert not found["left"][:40].any() and not found["left"][:, 60:].any()
     assert (found["right"] == found["left"][:, ::-1]).all()
+    # A drawn second side is read by its own marks: this panel's hold no right arm there.
+    four = dataclasses.replace(views, other_side=panel, other_marks=None)
+    assert set(hand.arm_regions(four, "left", 0.04)) == {"left"}
     marks.scores[9] = C.SHEET_LANDMARK_MIN_SCORE / 2
     assert hand.arm_regions(views, "left", 0.04) == {}

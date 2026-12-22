@@ -16,7 +16,7 @@ import numpy as np
 
 from threedit import constants as C
 from threedit import hand
-from threedit.contracts import SideLabel, Views
+from threedit.contracts import OPPOSITE, SideLabel, Views
 from threedit.rig import BODY
 
 if TYPE_CHECKING:
@@ -27,7 +27,6 @@ if TYPE_CHECKING:
     from threedit.warp import LookupWarp
 
 AZIMUTH = {"front": 0.0, "left": 90.0, "back": 180.0, "right": 270.0}
-OPPOSITE: dict[SideLabel, SideLabel] = {"left": "right", "right": "left"}
 
 
 def rotation(azimuth_deg: float) -> np.ndarray:
@@ -241,24 +240,31 @@ def silhouette_iou(mesh: trimesh.Trimesh, alpha: np.ndarray, azimuth_deg: float)
 def register_views(points: np.ndarray, views: Views) -> tuple[SideLabel, dict[str, Registration]]:
     """Each panel's 2D fit at its nominal angle, and which side the side view shows (the
     better silhouette fit at +90° or −90°; the toes test when the two are too close to
-    call). The unseen side is the side view mirrored, at the opposite angle.
+    call). The opposite side is the sheet's own second side view, which then votes too, or
+    the side view mirrored.
 
     The angles stay nominal: a sheet's "side" view is often a few degrees off a true
     profile, but neither outlines nor flat cartoon colors pin that angle down reliably."""
     side_a = views.side[..., 3]
     left = register(points, side_a, AZIMUTH["left"], 0.0)
     right = register(points, side_a, AZIMUTH["right"], 0.0)
-    if abs(left.iou - right.iou) < C.SHEET_FACING_MARGIN:
+    opposite = views.opposite()[0][..., 3].copy()
+    lead = left.iou - right.iou
+    if views.other_side is not None:
+        at_right = register(points, opposite, AZIMUTH["right"], 0.0)
+        at_left = register(points, opposite, AZIMUTH["left"], 0.0)
+        lead = (lead + at_right.iou - at_left.iou) / 2
+    if abs(lead) < C.SHEET_FACING_MARGIN:
         side: SideLabel = views.side_label
     else:
-        side = "left" if left.iou > right.iou else "right"
+        side = "left" if lead > 0 else "right"
     seen = left if side == "left" else right
     other = OPPOSITE[side]
     return side, {
         "front": register(points, views.front[..., 3], 0.0, 0.0),
         side: seen,
         "back": register(points, views.rear[..., 3], 180.0, 0.0),
-        other: register(points, views.side[:, ::-1, 3].copy(), AZIMUTH[other], 0.0),
+        other: register(points, opposite, AZIMUTH[other], 0.0),
     }
 
 
@@ -370,11 +376,11 @@ def color_points(
     arms: dict[str, np.ndarray] | None = None,
 ) -> np.ndarray:
     """Linear RGB per point: a facing²-weighted blend of the views that see it, each
-    through its registered 2D fit (else a bounding-box fit). The mirrored side view only
+    through its registered 2D fit (else a bounding-box fit). A mirrored side view only
     fills what no real view reaches: blended in, its misplaced face lands in the hair.
 
-    `without` leaves one view out ("front", "back" or the seen side, which takes its
-    mirror with it), so the score can ask how well the rest predict it. `hands` is
+    `without` leaves one view out ("front", "back" or a drawn side, which takes its
+    mirror, if any, with it), so the score can ask how well the rest predict it. `hands` is
     hand.py's drawn hands: a point that is not a hand may not read one. `parts` is
     each point's part, an arm's index or rig.BODY for the rest: a point no view sees takes
     its color from its own part only, and only an arm may read `arms`, hand.arm_regions'."""
@@ -473,12 +479,14 @@ def _surface_fill(
 
 
 def _panels_u8(views: Views, side: SideLabel) -> list[tuple[str, np.ndarray, float]]:
-    """(view, RGBA panel, trust) for every azimuth; the unseen side is the side mirrored."""
+    """(view, RGBA panel, trust) for every azimuth; a side the sheet does not draw is the
+    other mirrored."""
+    trust = C.SHEET_MIRROR_TRUST if views.other_side is None else 1.0
     return [
         ("front", views.front, 1.0),
         (side, views.side, 1.0),
         ("back", views.rear, 1.0),
-        (OPPOSITE[side], np.ascontiguousarray(views.side[:, ::-1]), C.SHEET_MIRROR_TRUST),
+        (OPPOSITE[side], views.opposite()[0], trust),
     ]
 
 

@@ -124,6 +124,7 @@ class Renderer(Protocol):
 
 
 SideLabel = Literal["left", "right"]  # which way the side view faces in the image
+OPPOSITE: dict[SideLabel, SideLabel] = {"left": "right", "right": "left"}
 
 
 @dataclass(frozen=True)
@@ -134,11 +135,18 @@ class Landmarks:
     points: np.ndarray  # (133, 2) x, y
     scores: np.ndarray  # (133,)
 
+    def mirrored(self, width: int) -> Landmarks:
+        """The same marks on a panel `width` pixels wide, flipped left to right."""
+        points = self.points.copy()
+        points[:, 0] = width - 1 - points[:, 0]
+        return Landmarks(points, self.scores)
+
 
 @dataclass(frozen=True)
 class Views:
-    """A character sheet's three full-body views, each an RGBA crop of its own figure, and
-    the front and side panels' landmarks when they were found."""
+    """A character sheet's full-body views, each an RGBA crop of its own figure, and the
+    front and side panels' landmarks when they were found. `other_side` is the side facing
+    the other way, on a sheet that draws both."""
 
     front: np.ndarray  # (H, W, 4) uint8
     side: np.ndarray
@@ -146,6 +154,18 @@ class Views:
     side_label: SideLabel
     front_marks: Landmarks | None = None
     side_marks: Landmarks | None = None
+    other_side: np.ndarray | None = None
+    other_marks: Landmarks | None = None
+
+    def opposite(self) -> tuple[np.ndarray, Landmarks | None]:
+        """The panel and landmarks opposite `side`: the sheet's own, else `side` mirrored."""
+        import numpy as np
+
+        if self.other_side is not None:
+            return self.other_side, self.other_marks
+        marks = self.side_marks
+        flipped = np.ascontiguousarray(self.side[:, ::-1])
+        return flipped, None if marks is None else marks.mirrored(self.side.shape[1])
 
 
 type StepCallback = Callable[[int, int], None]  # (steps done, steps in all)

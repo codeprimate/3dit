@@ -159,6 +159,9 @@ SHEET_BORDER_FRACTION = 0.02  # the frame checked for a plain background
 SHEET_BORDER_PLAIN_SHARE = 0.7
 SHEET_FOREGROUND_DIFF = 40  # how far from the background color a pixel must be
 SHEET_MIN_FIGURES = 3  # front, side, rear
+# A profile's nose lies this far out from its ears: |nose - ears' middle| over that plus the gap
+# between the ears. The 4-view test sheet's sides measure 0.86 and 0.91, its rear view 0.16.
+SHEET_PROFILE_MIN_SHARE = 0.6
 SHEET_JOIN_FRACTION = 0.01  # of the short side: gaps this small join pieces (a cape, a held prop)
 SHEET_SPECK_FRACTION = 0.005  # of the area: smaller components are noise
 SHEET_ALPHA_CUTOFF = 127
@@ -261,7 +264,7 @@ SHEET_HAND_HULL_DILATE = 0.024  # the keypoints' hull grows this far: the whole 
 SHEET_HAND_POINT_REACH = 0.022
 # A drawn sleeve or cuff reaches this many times the 3D arm's median radius from its bones.
 SHEET_ARM_WIDEN = 1.3
-SHEET_PIPELINE_VERSION = 8
+SHEET_PIPELINE_VERSION = 9
 SCORE_WRONG_DELTA_E = 10.0  # bin/score-sheet: a point this far off the panel is plainly wrong
 # bin/score-sheet --contact (contact.py)
 CONTACT_ANGLES = 8  # views around the figure, from the front

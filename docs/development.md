@@ -58,9 +58,9 @@ Pure planning code needs no GPU. Only `predict.py` and `render.py` import torch,
 | `models.py` | Model cache: download, SHA-256 and load verification, clear, refresh; `registry()` lists every model. A model served inside a zip names its one member, and only that file is kept. |
 | `plan.py` | Output size, depth quantiles, camera poses, the crop. |
 | `predict.py` | SHARP on MPS (a copy of SHARP's `predict_image`). |
-| `sheet.py` | Character sheets, pure: the gate, the not-background mask, components, assignment, the toes test. |
+| `sheet.py` | Character sheets, pure: the gate, the not-background mask, components, assignment (three views, or four with both sides), the profile and toes tests. |
 | `segment.py` | u2net through onnxruntime: an opaque sheet's mask. rembg's preprocessing, without rembg. |
-| `landmarks.py` | YOLOX person boxes and DWPose's 133 keypoints through onnxruntime. rtmlib's pre- and post-processing in NumPy, without OpenCV or rtmlib. |
+| `landmarks.py` | YOLOX person boxes and DWPose's 133 keypoints through onnxruntime, and the sheet's `Views` built with them. rtmlib's pre- and post-processing in NumPy, without OpenCV or rtmlib. |
 | `warp.py` | The landmark warp: a thin-plate spline that moves the side view's face and hands onto the front's, with each landmark group gated on its own largest shift. |
 | `hand.py` | The hand a sheet draws: each panel's region (skin tone inside a dilation of its DWPose hand keypoints' hull) and the surface points that are a hand. `surface.color_points` refuses that region to every other point, so the side panel's drawn hand can no longer paint the hip, nor the trousers the hand. For `-f glb`, also the side panel's whole near arm, sleeve and glove included, from its landmarks. |
 | `upscale.py` | RealESRGAN_x4plus through easyupscaler's `SpandrelBackend` (extra architectures off; they need `torch.jit.script`): the views upscaled 4x for coloring only, alpha by Lanczos, landmarks scaled. |
@@ -70,7 +70,7 @@ Pure planning code needs no GPU. Only `predict.py` and `render.py` import torch,
 | `welds.py` | `-f glb`, pure: limbs the shape model fused to the body. Poses the weighted mesh in two X poses (arms up and out, legs apart, swung front and back in opposition), cuts each face that stretches past `BODY_WELD_STRETCH` times and `BODY_WELD_LENGTH` of the height and lies more than `BODY_WELD_SHOULDER_CLEAR` arm lengths from both shoulders, caps each side's opening from its own edge, and solves the weights again. |
 | `rig.py` | Rigging, pure: renders the colored surface from 12 sides, places Halpe-26 keypoints in 3D, fixes left and right, builds and snaps the 22-joint skeleton, and gates it. Then bone-heat weights on a simplified copy of the mesh, with line of sight through a voxel grid of its inside, and each splat's top 4 as uint8. Hides the walk clip when the legs score low. |
 | `pose.py` | RTMPose-x (Halpe-26) through onnxruntime: body keypoints in one figure's box, for rigging. The model's own crop and SimCC decoding, without rtmlib or OpenCV. |
-| `shape.py` | Character sheets: Hunyuan3D-2mv `-fast` on MPS, three views to a mesh; mesh cleanup. |
+| `shape.py` | Character sheets: Hunyuan3D-2mv `-fast` on MPS, three or four views to a mesh; mesh cleanup. |
 | `surface.py` | Mesh and views to a scene: facing by silhouette, coloring, flat Gaussians, the scene camera. |
 | `score.py` | `bin/score-sheet`: recovers a sheet scene's surface, recolors it and scores each panel. |
 | `contact.py` | `bin/score-sheet --contact`: renders the saved scene and the current coloring side by side. |

@@ -1,5 +1,7 @@
 """Sheet scenes: facing, coloring and placement on a synthetic figure and its own panels."""
 
+import dataclasses
+
 import numpy as np
 import pytest
 import trimesh
@@ -168,3 +170,18 @@ def test_a_hidden_hip_is_filled_from_the_body_not_the_glove():
     parts = np.repeat([0, -1, -1], 40)
     filled = surface._part_fill(points, normals, known, colors, ~known, parts)
     assert np.allclose(filled, [0.8, 0, 0])
+
+
+def test_a_drawn_second_side_paints_its_own_side(views):
+    """Guards the fourth panel being ignored for the mirrored side, or landing on the seen one."""
+    mesh, v = views
+    four = dataclasses.replace(v, other_side=_panel(mesh, 270, (255, 255, 0)))
+    points, normals, _ = surface.sample(mesh, 20_000)
+    side, cams = surface.register_surface(points, four)
+    assert side == "left"
+    colors = surface.color_points(points, normals, four, side, cams)
+    seen, other = normals[:, 0] > 0.9, normals[:, 0] < -0.9
+    assert colors[seen, 1].mean() > 0.8 and colors[seen, 0].mean() < 0.2
+    assert colors[other, 1].mean() > 0.8 and colors[other, 0].mean() > 0.8
+    swapped = dataclasses.replace(four, side=four.other_side, other_side=four.side)
+    assert surface.register_views(points, swapped)[0] == "right"  # a wrong label is overruled

@@ -1,6 +1,6 @@
 """Character-sheet shape: Hunyuan3D-2mv `-fast` on MPS, from the vendored pipeline.
 
-The sheet's three views become one mesh in the shape model's frame (+Y up, the front
+The sheet's three or four views become one mesh in the shape model's frame (+Y up, the front
 toward +Z). The pipeline waits for the GPU after each diffusion step, so progress is
 real and Ctrl-C lands within one step.
 """
@@ -21,7 +21,7 @@ import trimesh
 from PIL import Image
 
 from threedit import constants as C
-from threedit.contracts import JobError, StepCallback, Views
+from threedit.contracts import OPPOSITE, JobError, StepCallback, Views
 from threedit.models import ModelCache, ModelError
 
 DEVICE = "mps"
@@ -76,6 +76,9 @@ class HunyuanShapePredictor:
             views.side_label: Image.fromarray(views.side),
             "back": Image.fromarray(views.rear),
         }
+        # Only a side the sheet draws: the seen side mirrored into this slot made worse bodies.
+        if views.other_side is not None:
+            images[OPPOSITE[views.side_label]] = Image.fromarray(views.other_side)
         steps = C.SHAPE_STEPS
 
         def step_done(i: int, _t: object, _out: object) -> None:
