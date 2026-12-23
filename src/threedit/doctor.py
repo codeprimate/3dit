@@ -123,6 +123,14 @@ def _basisu() -> Check:
     return Check("basisu", True, f"basisu ({found})")
 
 
+def _api_key() -> Check:
+    """Only --repaint-api uses the key: absent is information. Its value is never shown."""
+    from threedit.repaint_api import has_key
+
+    detail = "set" if has_key() else "not set; only --repaint-api needs it"
+    return Check("api_key", True, f"{C.API_PAINT_KEY_VAR} {detail}", info=True)
+
+
 def _model(cache: ModelCache) -> Check:
     entry = cache.status()
     if not entry["present"]:
@@ -164,6 +172,7 @@ def default_checks(models: dict[str, ModelCache]) -> list[CheckFn]:
         lambda: ffmpeg.encoder("libx264", ""),
         lambda: ffmpeg.encoder("libvpx-vp9", "needed for -f webm; "),
         _basisu,
+        _api_key,
         lambda: _model(cache),
         *(
             (lambda k=kind, c=entry: _sheet_model(k, c))

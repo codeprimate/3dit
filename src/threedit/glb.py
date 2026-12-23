@@ -161,8 +161,6 @@ def bake(
     """(size, size, 3) uint8: each covered texel painted at the surface point it maps to,
     with the normal interpolated there and its nearest corner's arm. Empty texels copy
     the nearest covered one, so filtering at a chart's edge never reaches black."""
-    from scipy.ndimage import distance_transform_edt
-
     face, bary, flat = _texels(uv[faces] * size, size)
     corners = faces[face]
     where = np.einsum("nk,nkd->nd", bary, vertices[corners])
@@ -172,12 +170,19 @@ def bake(
     img = np.zeros((size * size, 3))
     filled = np.zeros(size * size, bool)
     img[flat], filled[flat] = paint(where, normal, part), True
-    img, filled = img.reshape(size, size, 3), filled.reshape(size, size)
-    if filled.any():
-        found = distance_transform_edt(~filled, return_distances=False, return_indices=True)
-        rows, cols = np.asarray(found)
-        img = img[rows, cols]
+    img = spread(img.reshape(size, size, 3), filled.reshape(size, size))
     return (np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8)
+
+
+def spread(img: np.ndarray, filled: np.ndarray) -> np.ndarray:
+    """`img` with each empty pixel a copy of the nearest filled one."""
+    from scipy.ndimage import distance_transform_edt
+
+    if not filled.any():
+        return img
+    found = distance_transform_edt(~filled, return_distances=False, return_indices=True)
+    rows, cols = np.asarray(found)
+    return img[rows, cols]
 
 
 def drop_loose(faces: np.ndarray) -> np.ndarray:

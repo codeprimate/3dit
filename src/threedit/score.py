@@ -171,7 +171,7 @@ def find_views(
 def check_scene(ply: Path, img: SourceImage) -> None:
     """The sheet scene beside the image must exist and come from this image and shape model,
     at any pipeline version (the surface does not depend on the coloring)."""
-    from threedit import scene
+    from threedit import atlas, scene
 
     run = f"run `3dit {img.path.name} -f ply` first"
     if not ply.is_file():
@@ -184,6 +184,15 @@ def check_scene(ply: Path, img: SourceImage) -> None:
         raise JobError(
             f"{ply.name} is repainted, and the score compares colors against the panels; "
             f"run `3dit {img.path.name} -f ply --force` without --repaint first"
+        )
+    source = atlas.read_source(atlas.paint_path(ply)) or ""  # any model may have painted it
+    if atlas.painted_by(source) and key in {
+        scene.sheet_key(img.sha256, v, source) for v in versions
+    }:
+        raise JobError(
+            f"{ply.name} was repainted by an image model, and the score compares colors against "
+            f"the panels; copy {img.path.name} to another folder and run `3dit "
+            f"{img.path.name} -f ply` there, which keeps the paint you paid for"
         )
     keys = {scene.sheet_key(img.sha256, v) for v in versions}
     if key not in keys:

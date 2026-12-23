@@ -49,7 +49,7 @@ Pure planning code needs no GPU. Only `predict.py` and `render.py` import torch,
 |---|---|
 | `cli.py` | Parse arguments, run the Job loop, map errors to exit codes; `doctor` and `models` subcommands. Each format's plan rows come from `output_stages` in `constants.py`; `-f glb`'s body is three (`optimize`, `paint texture`, `write glb`), timed from `SHEET_BODY_SECONDS` for the run's `--size`. |
 | `progress.py` | Rows on stderr, the live line on a terminal, the summary, paths on stdout when piped. |
-| `doctor.py` | Machine checks: macOS, Python, torch, MPS, ffmpeg and its encoders, model, cache dir. |
+| `doctor.py` | Machine checks: macOS, Python, torch, MPS, ffmpeg and its encoders, model, cache dir, and whether `OPENROUTER_API_KEY` is set (never its value). |
 | `constants.py` | Every tunable. |
 | `contracts.py` | Shared shapes (`Options`, `SourceImage`, `FocalEstimate`, `RenderPlan`), the `Predictor` and `Renderer` protocols, `UsageError`, `JobError`. |
 | `paths.py` | Output paths, collisions, `.part` names, the model cache dir. |
@@ -73,6 +73,8 @@ Pure planning code needs no GPU. Only `predict.py` and `render.py` import torch,
 | `shape.py` | Character sheets: Hunyuan3D-2mv `-fast` on MPS, three or four views to a mesh; mesh cleanup. |
 | `surface.py` | Mesh and views to a scene: facing by silhouette, coloring (`Painter`), flat Gaussians, the scene camera. |
 | `atlas.py` | A sheet's saved mesh and paint: `NAME.mesh.glb` (the mesh with its UVs, a plain GLB with its key) and `NAME.paint.png` (its atlas, tagged with what painted it). `make` unwraps and bakes, `Atlas.colors` reads any surface point's color back. Every sheet output is colored from it. |
+| `unfold.py` | Pure, for `--repaint-api`: a painted mesh drawn flat as six labeled panels with registration marks (`unfold`), whether an image model's answer still lies on it (`check`), and that answer put back on the atlas (`wrap`). |
+| `repaint_api.py` | `--repaint-api`: the one paid request, which sends the unfold and the sheet to an image model on OpenRouter, and what each failure tells the owner. The only code that reads `OPENROUTER_API_KEY`. Never retries. `cli.saved_for` decides whether a sheet needs a request, and `NAME.before.paint.png` keeps the paint it started from. Raise `API_PAINT_VERSION` only when a new prompt or setting is worth every owner paying again. |
 | `score.py` | `bin/score-sheet`: recovers a sheet scene's surface, recolors it and scores each panel. |
 | `contact.py` | `bin/score-sheet --contact`: renders the saved scene and the current coloring side by side. |
 | `clip/` | CLIP's vision config and the stored prompt embeddings (`tests/fixtures/make_clip_prompts.py` writes them). |
@@ -95,6 +97,7 @@ Pure planning code needs no GPU. Only `predict.py` and `render.py` import torch,
 | sheet | `tests/sheet` | `sheet` | `bin/test sheet` (MPS and the sheet models; minutes, on demand only) |
 
 - CLI tests call `cli.main` in-process with fakes from `tests/fakes.py`: a predictor that returns a small synthetic scene and a renderer that returns gradient frames. Real ffmpeg runs.
+- No test can reach a paid service: `tests/conftest.py` removes `OPENROUTER_API_KEY` and points the image endpoint at a closed local port. `tests/unit/test_repaint_api.py` runs its own server on localhost.
 - `tests/body_contract.py` checks a GLB against Pusherbot's body contract, `tests/fixtures/body-model.contract.json` (copied from Pusherbot; the two change together).
 - `tests/fixtures/` holds small synthetic images; `make_fixtures.py` regenerates them. Never commit personal photos or third-party art.
 
@@ -116,9 +119,9 @@ The baseline is whatever the `.ply` holds. To compare against the committed code
 
 ## Rules that must hold
 
-- **No leftovers.** Image-derived data lands only in the outputs asked for: `<stem>.ply` and `<stem>.<format>`. Frames go to ffmpeg through a pipe. The one exception: `basisu` reads and writes files only, so `-f glb`'s texture passes through a private temporary folder removed on every exit. Every write is a `.part` renamed into place, removed on failure, Ctrl-C, SIGTERM or SIGHUP. The GPU test checks home, temp and cache folders after a real run.
+- **No leftovers.** Image-derived data lands only in the outputs asked for: `<stem>.ply` and `<stem>.<format>`, and a sheet's `<stem>.mesh.glb`, `<stem>.paint.png` and `<stem>.before.paint.png`. Frames go to ffmpeg through a pipe. The one exception: `basisu` reads and writes files only, so `-f glb`'s texture passes through a private temporary folder removed on every exit. Every write is a `.part` renamed into place, removed on failure, Ctrl-C, SIGTERM or SIGHUP. The GPU test checks home, temp and cache folders after a real run.
 - **No surprise overwrites.** An existing output is skipped without `--force`. A `.ply` without 3dit's key comment is never replaced without `--force`. An output that would overwrite an input is a usage error.
-- **No network but the models.** The only downloads are the model files in `models.registry()`, each pinned by URL and SHA-256. The page inlines all its code and loads nothing remote; the vendored three.js and Spark were verified against their npm sha512.
+- **No network but the models, and `--repaint-api`.** That flag uploads two images re-encoded from pixels, and nothing else does. Its key never reaches a log, an error or a file. The only downloads are the model files in `models.registry()`, each pinned by URL and SHA-256. The page inlines all its code and loads nothing remote; the vendored three.js and Spark were verified against their npm sha512.
 - **Model cache is ours alone.** `models clear` removes only files directly in `$XDG_CACHE_HOME/3dit/models`, follows no link, and needs `--yes`.
 - **Fast paths stay light.** `--help`, usage errors, `models` and `doctor` never import torch.
 

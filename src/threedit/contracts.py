@@ -46,6 +46,8 @@ class Options:
     as_kind: SceneKind | None = None  # --as: skip detection
     size: BodySize = C.BODY_SIZE_DEFAULT  # --size: a glb body's faces and atlas
     repaint: bool = False  # --repaint: a sheet colored from generated views, not its panels
+    repaint_api: bool = False  # --repaint-api: a sheet's paint repaired by a hosted model
+    repaint_api_model: str = C.API_PAINT_MODEL
 
 
 @dataclass(frozen=True)
@@ -283,6 +285,26 @@ class Repainter(Protocol):
 
     def release(self) -> None:
         """Drop the model and return its memory."""
+        ...
+
+
+@dataclass(frozen=True)
+class Repaired:
+    """An image model's answer to an unfolded paint (unfold.py)."""
+
+    image: np.ndarray  # (h, w, 3) uint8 sRGB, at the model's own size
+    cost: float | None  # US dollars; None when the service reports none
+    generation_id: str | None  # the service's name for the request, for its support
+
+
+class ApiRepainter(Protocol):
+    def ready(self) -> None:
+        """Raise JobError when a request could not work: no key, or an unfit model. Free."""
+        ...
+
+    def repair(self, canvas: np.ndarray, sheet: np.ndarray) -> Repaired:
+        """`canvas` repaired to match `sheet`, both (h, w, 3 or 4) uint8. Uploads the two
+        images and costs money. Raises JobError; never retries."""
         ...
 
 

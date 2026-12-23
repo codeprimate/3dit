@@ -11,6 +11,7 @@ import json
 import logging
 import math
 import os
+import re
 import signal
 import sys
 import threading
@@ -25,6 +26,7 @@ from typing import TYPE_CHECKING, Literal
 from threedit import __version__, doctor, imaging, plan, scene
 from threedit import constants as C
 from threedit.contracts import (
+    ApiRepainter,
     BodySize,
     Classifier,
     FocalEstimate,
@@ -68,7 +70,7 @@ if TYPE_CHECKING:
     import numpy as np
     import trimesh
 
-    from threedit.atlas import Atlas
+    from threedit.atlas import Atlas, PaintMesh
     from threedit.surface import Painter, Placed
 
 log = logging.getLogger("threedit")
@@ -111,7 +113,14 @@ Options
   --repaint           sheets only: color the figure from six views a paint model draws
                       of it, not from the panels (slow, a cleanup pass; the first use
                       downloads 6.4 GB). The paint is kept: see the sheet's files
-  --force             replace existing outputs; a sheet is shaped and painted again
+  --repaint-api       sheets only: have an image model on OpenRouter repair the paint.
+                      Uploads the sheet and its unfolded paint, and costs about $0.08 a
+                      sheet; needs OPENROUTER_API_KEY. The paint is kept and never paid
+                      for twice; the one it began from is saved as NAME.before.paint.png
+  --repaint-api-model ID
+                      the OpenRouter model that repairs it [google/gemini-nano-banana-3]
+  --force             replace existing outputs; a sheet is shaped and painted again (with
+                      --repaint-api, paid for again)
 
 A sheet keeps its mesh and its paint beside the output: NAME.mesh.glb and
 NAME.paint.png. A later run reads them and neither shapes nor paints again. Edit
@@ -136,6 +145,7 @@ SheetTool = (
 )
 # (kind, its cache): a kind in C.TOOL_MODELS gets its caches as a tuple, in that order.
 SheetFactory = Callable[[str, ModelCache | tuple[ModelCache, ...]], SheetTool]
+ApiFactory = Callable[[str], ApiRepainter]  # from a model id
 
 SHEET_MODEL_TEXT = C.SHEET_MODEL_TEXT
 NOT_A_SHEET = "found {n} full-body views; a sheet needs front, side and rear, left to right"
@@ -144,6 +154,15 @@ GLB_NOT_RIGGED = "not rigged ({reason}); -f glb needs a rigged sheet"
 SIZE_NEEDS_GLB = "--size needs -f glb; it sets the model's faces and texture"
 SIZE_UNKNOWN = f"--size must be one of {', '.join(C.BODY_SIZES)}"
 REPAINT_NEEDS_SHEET = "--repaint paints character sheets; drop --as photo or --repaint"
+REPAINT_API_NEEDS_SHEET = "--repaint-api repairs character sheets; drop --as photo or --repaint-api"
+REPAINT_EITHER_OR = "--repaint and --repaint-api are two ways to paint a sheet; drop one"
+REPAINT_API_MODEL_ALONE = "--repaint-api-model needs --repaint-api"
+REPAINT_API_MODEL_ID = "--repaint-api-model must look like maker/model, as on openrouter.ai/models"
+REPAINT_API_PHOTO = "--repaint-api ignored: this image is a photo, not a character sheet"
+REPAINT_API_NO_RIG = (
+    "--repaint-api skipped, nothing sent: the figure could not be rigged ({reason})"
+)
+BEFORE_IS_YOURS = "{name} is your own paint and this run would replace it; move it, then run again"
 REPAINT_PHOTO = "--repaint ignored: this image is a photo, not a character sheet"
 KTX2_MISSING = "basisu not found: JPEG texture only; brew install basis_universal for KTX2"
 
@@ -179,6 +198,8 @@ def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
     parser.add_argument("--as", dest="as_kind", default=None)
     parser.add_argument("--size", default=None)
     parser.add_argument("--repaint", action="store_true")
+    parser.add_argument("--repaint-api", action="store_true")
+    parser.add_argument("--repaint-api-model", default=None)
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--version", action="store_true")
@@ -214,6 +235,16 @@ def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
         opts["size"] = ns.size.lower()
     if ns.repaint and opts.get("as_kind") == "photo":
         raise UsageError(REPAINT_NEEDS_SHEET)
+    if ns.repaint and ns.repaint_api:
+        raise UsageError(REPAINT_EITHER_OR)
+    if ns.repaint_api and opts.get("as_kind") == "photo":
+        raise UsageError(REPAINT_API_NEEDS_SHEET)
+    if ns.repaint_api_model is not None:
+        if not ns.repaint_api:
+            raise UsageError(REPAINT_API_MODEL_ALONE)
+        if re.fullmatch(C.API_PAINT_MODEL_ID, ns.repaint_api_model) is None:
+            raise UsageError(REPAINT_API_MODEL_ID)
+        opts["repaint_api_model"] = ns.repaint_api_model
     return Options(
         inputs=ns.images,
         output=ns.output,
@@ -221,6 +252,7 @@ def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
         force=ns.force,
         verbose=ns.verbose,
         repaint=ns.repaint,
+        repaint_api=ns.repaint_api,
         **opts,
     ), None
 
@@ -249,6 +281,7 @@ class _Run:
         ffmpeg: str | None,
         models: dict[str, ModelCache],
         sheet_factory: SheetFactory,
+        api_factory: ApiFactory,
     ):
         self.options = options
         self.rep = reporter
@@ -258,6 +291,8 @@ class _Run:
         self.models = models
         self.cache = models["sharp"]
         self.sheet_factory = sheet_factory
+        self.api_factory = api_factory
+        self.api: ApiRepainter | None = None
         self.predictor: Predictor | None = None
         self.renderer: Renderer | None = None
         self.model_error: str | None = None
@@ -381,6 +416,7 @@ class _Run:
         if not is_scene(job.input_path):
             leftovers |= {job.ply_path.with_suffix(C.MESH_SUFFIX)}
             leftovers |= {job.ply_path.with_suffix(C.PAINT_SUFFIX)}
+            leftovers |= {job.ply_path.with_suffix(C.BEFORE_SUFFIX)}
         for path in leftovers:
             part_path(path).unlink(missing_ok=True)  # from a run that was killed
         if out.exists() and not opts.force:
@@ -437,6 +473,8 @@ class _Run:
             raise JobError(GLB_NEEDS_SHEET + (f" ({self.photo_note})" if self.photo_note else ""))
         if opts.repaint:
             self.rep.warn(name, REPAINT_PHOTO)
+        if opts.repaint_api:
+            self.rep.warn(name, REPAINT_API_PHOTO)
         the_scene, note = self.scene_for(job, name, img, focal)
         if self.photo_note:
             note += f" · {self.photo_note}"
@@ -448,13 +486,25 @@ class _Run:
         --force reuses neither, and a new mesh takes a new paint. A paint with no tag is
         the owner's own and always stands. A repaint is kept when the flag is left out,
         so a page made after a repainted body shows the same figure; --repaint replaces
-        a paint from the panels, or one painted at other settings."""
+        a paint from the panels, or one painted at other settings.
+
+        A paint --repaint-api made is paid for: it is kept as a repaint is, and under the
+        flag another model or other settings replace it. A repair starts from an unrepaired
+        paint, `base`: the panels' or the owner's, in place or set aside in `before`."""
         from threedit import atlas
 
         opts = self.options
         mesh_file, paint_file = atlas.mesh_path(job.ply_path), atlas.paint_path(job.ply_path)
+        before_file = atlas.before_path(job.ply_path)
         if opts.force or atlas.read_key(mesh_file) != atlas.mesh_key(img.sha256):
             return _Saved(False, False)
+        if opts.repaint_api:
+            if atlas.read_source(paint_file) == atlas.api_tag(opts.repaint_api_model):
+                return _Saved(True, True)
+            for path in (paint_file, before_file):
+                if path.is_file() and atlas.read_source(path) in (None, C.PAINT_PANELS):
+                    return _Saved(True, True, base=path)
+            return _Saved(True, False)
         if not paint_file.is_file():
             return _Saved(True, False)
         source = atlas.read_source(paint_file)
@@ -462,7 +512,8 @@ class _Run:
             return _Saved(True, True)
         if opts.repaint:
             return _Saved(True, source == C.PAINT_REPAINT)
-        kept = source == C.PAINT_PANELS or source.startswith(C.PAINT_REPAINT_PREFIX)
+        painted = (C.PAINT_REPAINT_PREFIX, C.API_PAINT_PREFIX)
+        kept = source == C.PAINT_PANELS or source.startswith(painted)
         return _Saved(True, kept)
 
     def find_views(self, name: str, img: SourceImage) -> tuple[Views, int] | None:
@@ -539,7 +590,18 @@ class _Run:
         keys += ["color", "rig"]
         if not saved.paint:
             keys += ["atlas"]
+        if self.repairs():
+            keys += ["unfold", "request", "wrap"]
         return [*((key, *C.SHEET_STAGE_ROWS[key]) for key in keys), *self.output_stages()]
+
+    def repairs(self) -> bool:
+        """Whether this Job's sheet needs a request to an image model."""
+        return self.options.repaint_api and (self.saved.base is not None or not self.saved.paint)
+
+    def get_api(self) -> ApiRepainter:
+        if self.api is None:
+            self.api = self.api_factory(self.options.repaint_api_model)
+        return self.api
 
     def paint_id(self) -> str:
         """The tag of a paint this run makes: the panels', or the paint model's."""
@@ -559,6 +621,7 @@ class _Run:
 
         saved, rep, opts = self.saved, self.rep, self.options
         mesh_file, paint_file = atlas.mesh_path(job.ply_path), atlas.paint_path(job.ply_path)
+        before_file = atlas.before_path(job.ply_path)
         replaced = mesh_file.exists() and not saved.mesh
         if not opts.force:
             if not saved.mesh and atlas.read_key(mesh_file) is scene.FOREIGN:
@@ -570,6 +633,16 @@ class _Run:
                     f"{paint_file.name} is your own paint and this run would replace it; "
                     "move it or use --force"
                 )
+            # `before` is an atlas of the mesh this run replaces, or makes way for a new base.
+            taken = not saved.mesh or (
+                saved.base == paint_file
+                and before_file.is_file()
+                and before_file.read_bytes() != paint_file.read_bytes()
+            )
+            if taken and before_file.is_file() and atlas.read_source(before_file) is None:
+                raise JobError(BEFORE_IS_YOURS.format(name=before_file.name))
+        if self.repairs():
+            self.get_api().ready()  # a missing key or an unfit model fails before the work
         pipe = self.pipe or rep.begin_pipeline(name, "character sheet", self.sheet_stages())
         self.pipe = pipe  # a sheet read whole from its files never looked for its views
         uv_mesh = None
@@ -584,16 +657,19 @@ class _Run:
             pipe.done(mesh_file.name)
         else:
             mesh = self.shape(name, _panels(views), pipe)
+        made_mesh = uv_mesh  # a new mesh gets its UVs when it is painted
         points, normals, spacing = surface.sample(mesh, C.SHEET_POINTS)
         painter, the_atlas, source = None, None, self.paint_id()
         if saved.paint:
             if uv_mesh is None:
                 raise RuntimeError("a saved paint is only reused with its mesh")
             pipe.start("color")
-            source = atlas.read_source(paint_file) or C.PAINT_OWN
-            the_atlas = atlas.Atlas(uv_mesh, atlas.load_paint(paint_file))
+            worn = saved.base or paint_file
+            source = atlas.read_source(worn) or C.PAINT_OWN
+            rgb = atlas.load_paint(worn)
+            the_atlas = atlas.Atlas(uv_mesh, rgb)
             colors = the_atlas.colors(points, normals)
-            pipe.done(f"from {paint_file.name}")
+            pipe.done(f"from {worn.name}")
         else:
             painter, how = self.painter_for(name, mesh, _panels(views), points, pipe)
             colors = painter.colors(points, normals)
@@ -603,18 +679,39 @@ class _Run:
         pipe.start("rig")
         the_rig, why = self.rig_for(name, mesh, placed)
         pipe.done("rigged" if the_rig is not None else "not rigged")
+        joints = None if the_rig is None else placed.to_mesh(the_rig.joints.astype(float))
+        base = saved.base
+        if self.repairs() and joints is None:
+            rep.warn(name, REPAINT_API_NO_RIG.format(reason=why))
+            if saved.mesh and paint_file.is_file():  # nothing better is coming: keep it
+                painter, source = None, atlas.read_source(paint_file) or C.PAINT_OWN
+                the_atlas = atlas.Atlas(made_mesh, atlas.load_paint(paint_file))
+                placed = dataclasses.replace(placed, colors=the_atlas.colors(points, normals))
         if painter is not None:
             pipe.start("atlas")
             rep.step(name, "painting the atlas" if saved.mesh else "unwrapping the mesh")
-            joints = None if the_rig is None else placed.to_mesh(the_rig.joints.astype(float))
             made_mesh, rgb = atlas.make(mesh, uv_mesh, painter, joints)
             if uv_mesh is None:
                 atlas.save_mesh(mesh_file, made_mesh, atlas.mesh_key(img.sha256))
-            atlas.save_paint(paint_file, rgb, source)
+                before_file.unlink(missing_ok=True)  # it fits only the mesh just replaced
+            # A paint this repair will replace stays until the answer is in hand.
+            aside = self.repairs() and joints is not None and saved.mesh and paint_file.exists()
+            base = before_file if aside else paint_file
+            atlas.save_paint(base, rgb, source)
             the_atlas = atlas.Atlas(made_mesh, rgb)
             # Every output reads the paint, so the first run shows what a later one will.
             placed = dataclasses.replace(placed, colors=the_atlas.colors(points, normals))
             pipe.done(f"{rgb.shape[0]} px")
+        repaired, cost = False, None
+        if self.repairs() and base is not None and joints is not None:
+            rgb, cost = self.repair(name, img, made_mesh, rgb, joints, pipe)
+            if base != before_file:
+                atlas.copy_paint(base, before_file)
+            repaired, source = True, atlas.api_tag(opts.repaint_api_model)
+            atlas.save_paint(paint_file, rgb, source)
+            the_atlas = atlas.Atlas(made_mesh, rgb)
+            placed = dataclasses.replace(placed, colors=the_atlas.colors(points, normals))
+            pipe.done()
         if the_atlas is None:
             raise RuntimeError("a sheet reached its outputs with no paint")
         key = scene.sheet_key(img.sha256, paint=None if source == C.PAINT_PANELS else source)
@@ -626,7 +723,7 @@ class _Run:
         out = self.output_stages()
         if out:
             pipe.start(out[0][0])  # the Job's result row ends the block
-        if saved.mesh and saved.paint:
+        if saved.mesh and saved.paint and not repaired:
             what = "sheet reused"
         elif saved.mesh:
             what = "mesh reused"
@@ -634,6 +731,8 @@ class _Run:
             what = "sheet replaced" if replaced else "sheet"
         if source.startswith(C.PAINT_REPAINT_PREFIX):
             sides = " · repainted"
+        elif by := atlas.painted_by(source):
+            sides = f" · repainted by {by}" + ("" if cost is None else f" · ${cost:.2f}")
         elif source == C.PAINT_OWN:
             sides = " · your paint"
         elif views is None or painter is None:
@@ -644,6 +743,41 @@ class _Run:
         ignored = f" · {extras} extra{'s' if extras != 1 else ''} ignored" if extras else ""
         rigged = " · rigged" if the_rig is not None else ""
         return the_scene, f"{what}{sides}{rigged}{ignored}"
+
+    def repair(
+        self,
+        name: str,
+        img: SourceImage,
+        mesh: PaintMesh,
+        rgb: np.ndarray,
+        joints: np.ndarray,
+        pipe: Pipeline,
+    ) -> tuple[np.ndarray, float | None]:
+        """--repaint-api: the paint `rgb` drawn flat, repaired by the image model to match the
+        sheet, and put back on the atlas; and what that cost. Leaves the wrap row started.
+        Any failure leaves the files as they were."""
+        import numpy as np
+
+        from threedit import rig, unfold
+
+        rep = self.rep
+        self.unload_shape()  # its memory is not held through the wait
+        pipe.start("unfold")
+        rep.step(name, "unfolding the paint")
+        whole, _ = mesh.welded()
+        weights = rig.weights_at(whole, joints, mesh.vertices.astype(float))
+        sent = unfold.unfold(mesh, rgb, joints, weights)
+        pipe.done(f"{len(sent.boxes)} panels")
+        pipe.start("request")
+        rep.step(name, "waiting for the image model")
+        sheet = img.pixels if img.alpha is None else np.dstack([img.pixels, img.alpha])
+        answer = self.get_api().repair(sent.canvas, sheet)
+        pipe.done("" if answer.cost is None else f"${answer.cost:.2f}")
+        pipe.start("wrap")
+        rep.step(name, "wrapping the answer")
+        shift = unfold.check(sent, answer.image)
+        log.debug("%s: repaint-api: marks moved %.1f px at most", name, shift)
+        return unfold.wrap(sent, answer.image), answer.cost
 
     def shape(self, name: str, views: Views, pipe: Pipeline) -> trimesh.Trimesh:
         """The sheet's mesh from the shape model: the pipeline's model, shape and surface rows."""
@@ -913,6 +1047,7 @@ class _Saved:
 
     mesh: bool = False
     paint: bool = False  # only ever with the mesh: a paint is its mesh's atlas
+    base: Path | None = None  # the paint --repaint-api starts from; None: nothing to repair
 
 
 @dataclass(frozen=True)
@@ -995,6 +1130,12 @@ def _default_sheet_factory(kind: str, cache: ModelCache | tuple[ModelCache, ...]
     return shaper
 
 
+def _default_api_factory(model: str) -> ApiRepainter:
+    from threedit.repaint_api import OpenRouterRepainter
+
+    return OpenRouterRepainter(model)
+
+
 def _default_mps() -> bool:
     import torch  # only a run that may predict or render needs it
 
@@ -1041,6 +1182,7 @@ def run(
     cache: ModelCache | None = None,
     models: dict[str, ModelCache] | None = None,
     sheet_factory: SheetFactory = _default_sheet_factory,
+    api_factory: ApiFactory = _default_api_factory,
 ) -> int:
     """Run every Job in order. Returns the exit code: 0, 1, 2 or 130."""
     pairs = resolve_outputs(options.inputs, options.output, options.format)
@@ -1052,6 +1194,11 @@ def run(
         available = mps_available() if callable(mps_available) else mps_available
         if not available:
             return _environment_error(MPS_MISSING)
+    if options.repaint_api and may_predict:
+        from threedit import repaint_api
+
+        if not repaint_api.has_key():
+            return _environment_error(repaint_api.KEY_MISSING)
     if video:
         try:
             ffmpeg = ffmpeg or find_ffmpeg()[0]
@@ -1069,7 +1216,16 @@ def run(
     known = dict(models or registry(models_dir()))
     if cache is not None:
         known["sharp"] = cache
-    state = _Run(options, rep, predictor_factory, renderer_factory, ffmpeg, known, sheet_factory)
+    state = _Run(
+        options,
+        rep,
+        predictor_factory,
+        renderer_factory,
+        ffmpeg,
+        known,
+        sheet_factory,
+        api_factory,
+    )
     counts = {"written": 0, "skipped": 0, "failed": 0}
     started = time.monotonic()
     try:
@@ -1226,6 +1382,7 @@ def main(
     models: dict[str, ModelCache] | None = None,
     checks: list[CheckFn] | None = None,
     sheet_factory: SheetFactory = _default_sheet_factory,
+    api_factory: ApiFactory = _default_api_factory,
 ) -> int:
     """`cache` replaces the registry's SHARP entry; `models` replaces the whole registry."""
     args = sys.argv[1:] if argv is None else list(argv)
@@ -1252,6 +1409,7 @@ def main(
             cache,
             models,
             sheet_factory,
+            api_factory,
         )
     except UsageError as err:
         print(f"error: {err}", file=sys.stderr)

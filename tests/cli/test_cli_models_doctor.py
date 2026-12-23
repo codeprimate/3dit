@@ -185,6 +185,7 @@ def test_cli_d2a_real_doctor_reports_every_check(cli):
         "libx264",
         "libvpx-vp9",
         "basisu",
+        "api_key",
         "model",
         "shape_model",
         "segment_model",
@@ -241,3 +242,15 @@ def test_doctor_checks_mlx_and_names_how_paint_files_arrive(cli, monkeypatch):
     monkeypatch.setattr(doctor.metadata, "version", missing)
     gone = doctor._mlx()
     assert (gone.ok, gone.detail, gone.fix) == (False, "mlx missing", doctor.REINSTALL)
+
+
+def test_doctor_says_whether_the_api_key_is_set_and_never_what_it_is(cli, monkeypatch):
+    """Guards the key in a doctor report pasted into a bug, or its absence called a problem."""
+    from threedit import doctor
+
+    key = "sk-or-test-not-a-real-key"
+    for value, says in ((None, "not set; only --repaint-api needs it"), (key, "KEY set")):
+        if value:
+            monkeypatch.setenv(C.API_PAINT_KEY_VAR, value)
+        r = cli.run("doctor", checks=[doctor._api_key])
+        assert r.code == 0 and says in r.out and key not in r.out

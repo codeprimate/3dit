@@ -296,6 +296,30 @@ class FakeRepainter:
         self.released += 1
 
 
+class FakeApiRepainter:
+    """An image model that rolls the color channels: every painted color changes, while the
+    grey ground, the marks and the outline stay. `error` is raised instead of answering."""
+
+    def __init__(self, cost: float | None = 0.08):
+        self.cost = cost
+        self.error: BaseException | None = None
+        self.unfit: Exception | None = None
+        self.calls: list[tuple[np.ndarray, np.ndarray]] = []  # (canvas, sheet)
+        self.answer = lambda canvas: canvas[..., [2, 0, 1]]
+
+    def ready(self) -> None:
+        if self.unfit is not None:
+            raise self.unfit
+
+    def repair(self, canvas, sheet):
+        from threedit.contracts import Repaired
+
+        self.calls.append((canvas, sheet))
+        if self.error is not None:
+            raise self.error
+        return Repaired(self.answer(canvas), self.cost, "gen-test")
+
+
 @dataclass
 class Result:
     code: int
@@ -333,6 +357,8 @@ class Cli:
             "repaint": FakeRepainter(),
         }
         self.sheet_factory_calls: list[str] = []
+        self.api = FakeApiRepainter()
+        self.api_models: list[str] = []
         self.capsys = capsys
 
     def image(self, name: str, fixture: str = "art_square.png") -> Path:
@@ -348,6 +374,10 @@ class Cli:
         self.sheet_factory_calls.append(kind)
         return self.sheet_tools[kind]
 
+    def _api_factory(self, model: str) -> FakeApiRepainter:
+        self.api_models.append(model)
+        return self.api
+
     def run(self, *args: object, **hooks) -> Result:
         from threedit import cli
 
@@ -359,6 +389,7 @@ class Cli:
             "cache": self.cache,
             "models": self.models,
             "sheet_factory": self._sheet_factory,
+            "api_factory": self._api_factory,
         }
         code = cli.main([str(a) for a in args], **{**kwargs, **hooks})
         captured = self.capsys.readouterr()

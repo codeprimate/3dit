@@ -439,7 +439,7 @@ def _run_state(cli, factory):
 
     err = io.StringIO()
     reporter = Reporter(err, False, True)
-    state = cli_module._Run(Options([]), reporter, None, None, None, cli.models, factory)
+    state = cli_module._Run(Options([]), reporter, None, None, None, cli.models, factory, None)
     return state, err
 
 

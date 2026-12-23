@@ -8,8 +8,8 @@ from fakes import FakeClassifier, FakeSegmenter
 from PIL import Image
 from test_surface import _figure, _panel
 
+from threedit import atlas, imaging, scene, score, surface
 from threedit import constants as C
-from threedit import imaging, scene, score, surface
 from threedit.contracts import JobError, Views
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
@@ -149,4 +149,9 @@ def test_check_scene_refuses_what_it_cannot_score(tmp_path):
     score.check_scene(ply, img)
     _ply(ply, scene.sheet_key(img.sha256, paint=C.PAINT_REPAINT))
     with pytest.raises(JobError, match="is repainted.*without --repaint"):
+        score.check_scene(ply, img)
+    tag = atlas.api_tag("maker/any-model")  # only the paint beside it knows which model
+    _ply(ply, scene.sheet_key(img.sha256, paint=tag))
+    atlas.save_paint(atlas.paint_path(ply), np.zeros((8, 8, 3), np.uint8), tag)
+    with pytest.raises(JobError, match="repainted by an image model.*another folder"):
         score.check_scene(ply, img)

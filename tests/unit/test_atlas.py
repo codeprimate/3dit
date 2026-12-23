@@ -141,3 +141,11 @@ def test_the_mesh_key_follows_the_image_and_the_shape_model(monkeypatch):
     assert key != atlas.mesh_key("b" * 64)
     monkeypatch.setattr(C, "SHAPE_MODEL_ID", "another-shape-model")
     assert atlas.mesh_key("a" * 64) != key
+
+
+def test_an_api_paints_tag_names_its_model():
+    """Guards a paid paint taken for another model's, or a repaint called a paid one."""
+    tag = atlas.api_tag("google/gemini-x:free")
+    assert atlas.painted_by(tag) == "gemini-x:free"
+    assert atlas.api_tag("google/gemini-y") != tag
+    assert atlas.painted_by(C.PAINT_REPAINT) is None and atlas.painted_by(C.PAINT_PANELS) is None

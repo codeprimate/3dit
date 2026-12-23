@@ -46,6 +46,22 @@ def paint_path(ply: Path) -> Path:
     return ply.with_suffix(C.PAINT_SUFFIX)
 
 
+def before_path(ply: Path) -> Path:
+    return ply.with_suffix(C.BEFORE_SUFFIX)
+
+
+def api_tag(model: str) -> str:
+    """The tag of a paint --repaint-api made with `model`."""
+    return f"{C.API_PAINT_PREFIX}{model}/{C.API_PAINT_VERSION}"
+
+
+def painted_by(source: str) -> str | None:
+    """The short name of the hosted model in an `api_tag`, or None for any other paint."""
+    if not source.startswith(C.API_PAINT_PREFIX):
+        return None
+    return source.removeprefix(C.API_PAINT_PREFIX).rpartition("/")[0].rpartition("/")[2]
+
+
 def mesh_key(file_sha256: str) -> str:
     """Identify a saved mesh: the image's bytes, the shape model, how the mesh is made."""
     text = f"mesh|{file_sha256}|{C.SHAPE_MODEL_ID}|{C.MESH_VERSION}"
@@ -136,22 +152,40 @@ def make(
     return uv_mesh, bake(uv_mesh, paint, unknown if parts is None else parts)
 
 
+@dataclass(frozen=True)
+class Texels:
+    """Where each covered texel of a mesh's atlas lies on the surface (mesh frame)."""
+
+    flat: np.ndarray  # (n,) its index in the atlas: row * size + column
+    corners: np.ndarray  # (n, 3) the vertices of the triangle that covers it
+    bary: np.ndarray  # (n, 3) its weight on each corner
+    points: np.ndarray  # (n, 3)
+    normals: np.ndarray  # (n, 3) unit
+
+
+def texels(mesh: PaintMesh, size: int) -> Texels:
+    """The covered texels of `mesh`'s atlas at `size` px square."""
+    from threedit import glb
+
+    face, bary, flat = glb._texels(mesh.uv[mesh.faces] * size, size)
+    corners = mesh.faces[face]
+    points = np.einsum("nk,nkd->nd", bary, mesh.vertices[corners].astype(float))
+    normals = np.einsum("nk,nkd->nd", bary, mesh.normals()[corners])
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+    return Texels(flat, corners, bary, points, normals)
+
+
 class Atlas:
     """The paint on its mesh: the color of any point of the surface, or of one near it."""
 
     def __init__(self, mesh: PaintMesh, rgb: np.ndarray) -> None:
         from scipy.spatial import cKDTree
 
-        from threedit import glb
         from threedit.surface import srgb_to_linear
 
-        size = rgb.shape[0]
-        face, bary, flat = glb._texels(mesh.uv[mesh.faces] * size, size)
-        corners = mesh.faces[face]
-        self._points = np.einsum("nk,nkd->nd", bary, mesh.vertices[corners].astype(float))
-        normals = np.einsum("nk,nkd->nd", bary, mesh.normals()[corners])
-        self._normals = normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
-        self._colors = srgb_to_linear(rgb.reshape(-1, 3)[flat] / 255.0)
+        at = texels(mesh, rgb.shape[0])
+        self._points, self._normals = at.points, at.normals
+        self._colors = srgb_to_linear(rgb.reshape(-1, 3)[at.flat] / 255.0)
         self._tree = cKDTree(self._points)
 
     def colors(self, points: np.ndarray, normals: np.ndarray) -> np.ndarray:
@@ -276,6 +310,12 @@ def save_paint(path: Path, rgb: np.ndarray, source: str) -> None:
         Image.fromarray(rgb, "RGB").save(
             part, format="PNG", pnginfo=info, compress_level=C.PAINT_PNG_COMPRESS
         )
+
+
+def copy_paint(paint: Path, to: Path) -> None:
+    """Copy a paint byte for byte via `.part`: the owner's own file survives exactly."""
+    with atomic(to) as part:
+        part.write_bytes(paint.read_bytes())
 
 
 def read_source(path: Path) -> str | None:
