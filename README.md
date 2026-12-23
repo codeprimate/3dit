@@ -11,7 +11,7 @@
 
 ![A character sheet of Abraham Lincoln, and the 3D figure 3dit made from it, turning full circle](docs/demo-sheet.webp)
 
-<sub>A character sheet, and the model 3dit made from it. All the originals are in [examples](examples).</sub>
+<sub>A character sheet, and the model 3dit made from it, with its colors [cleaned up](#clean-up-the-colors) by `--repaint --retouch`. All the originals are in [examples](examples).</sub>
 
 ## Get started
 
