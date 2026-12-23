@@ -3,8 +3,9 @@
 import io
 import shutil
 
+import numpy as np
 import pytest
-from body_contract import check, image_size, parse
+from body_contract import accessor, check, image_bytes, image_size, parse
 from fakes import Cli, FakePose
 
 from threedit import constants as C
@@ -135,8 +136,6 @@ def test_glb_usage_errors_say_what_to_change(cli, args, message):
 
 def test_repainted_glb_keeps_the_body_and_wears_the_painted_views(cli):
     """Guards a repainted body that breaks the contract, changes shape, or keeps panel colors."""
-    import numpy as np
-    from body_contract import image_bytes
     from fakes import REPAINT_COLORS
     from PIL import Image
 
@@ -158,3 +157,53 @@ def test_repainted_glb_keeps_the_body_and_wears_the_painted_views(cli):
     plain = Image.open(io.BytesIO(image_bytes(plain_doc, plain_binary, 0))).convert("RGB")
     pixels = np.asarray(plain).reshape(-1, 3).astype(int)
     assert near(REPAINT_COLORS["front"]) < 0.01
+
+
+def _shape_of(data):
+    """A body's points, joints, collider radii and texture bytes."""
+    doc, binary = parse(data)
+    points = accessor(doc, binary, doc["meshes"][0]["primitives"][0]["attributes"]["POSITION"])
+    ibm = accessor(doc, binary, doc["skins"][0]["inverseBindMatrices"]).reshape(-1, 4, 4)
+    radii = doc["skins"][0]["extras"]["pusherbot"]
+    return points, -ibm[:, 3, :3], radii, image_bytes(doc, binary, 0)
+
+
+def test_a_new_height_scales_the_body_and_keeps_its_repaint_and_paid_retouch(cli, monkeypatch):
+    """Guards --height reaching the paint: a repaint run again, or a retouch paid for twice."""
+    monkeypatch.setenv(C.RETOUCH_KEY_VAR, "sk-or-test-not-a-real-key")
+    for kind in C.TOOL_MODELS["repaint"]:
+        cli.models[kind].path.write_bytes(b"\0")
+    src, out = cli.image("hero.png", "sheet_basic.png"), cli.work / "hero.glb"
+    flags = ("-f", "glb", "--repaint", "--retouch")
+    r = cli.run(src, *flags)
+    assert r.code == 0 and len(cli.api.calls) == 1, r.err
+    paint = (cli.work / "hero.paint.png").read_bytes()
+    out.unlink()  # both bodies compared below come from the saved mesh, not one fresh from shaping
+    assert cli.run(src, *flags).code == 0
+    points, joints, radii, texture = _shape_of(out.read_bytes())
+
+    kept = out.read_bytes()
+    r = cli.run(src, *flags, "--height", "2")
+    assert "delete it to make it again" in r.err and out.read_bytes() == kept
+
+    out.unlink()
+    r = cli.run(src, *flags, "--height", "2")
+    assert r.code == 0 and "sheet reused" in r.err, r.err
+    assert len(cli.api.calls) == 1 and len(cli.sheet_tools["shape"].calls) == 1
+    assert (cli.work / "hero.paint.png").read_bytes() == paint
+    assert check(out.read_bytes()) == []
+    points2, joints2, radii2, texture2 = _shape_of(out.read_bytes())
+    assert joints2[5][1] == pytest.approx(2.0, abs=1e-4)  # head_end; the soles are on y = 0
+    k = 2 / C.BODY_HEIGHT_DEFAULT
+    assert np.allclose(points2, points * k, atol=1e-5)
+    assert np.allclose(joints2, joints * k, atol=1e-5)
+    assert radii2 == pytest.approx({name: v * k for name, v in radii.items()}, abs=2e-4)
+    assert texture2 == texture
+
+
+def test_a_height_pusherbot_rejects_is_written_with_a_warning(cli):
+    """Guards a giant for another engine refused, or one for Pusherbot failing only in the game."""
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"), "-f", "glb", "--height", "3")
+    assert r.code == 0 and "Pusherbot will reject this body" in r.err, r.err
+    fails = check((cli.work / "hero.glb").read_bytes())
+    assert len(fails) == 1 and "is outside 1.5-2.1 m" in fails[0]

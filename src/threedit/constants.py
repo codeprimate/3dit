@@ -385,7 +385,13 @@ DOWNLOAD_CHUNK_BYTES = 1 << 20
 
 # -f glb: a rigged sheet as Pusherbot's body model (glb.py), contract pusherbot-body 1
 BODY_VERSION = 1  # asset.extras.pusherbotBody
-BODY_HEIGHT_M = 1.8  # sole (the mesh's lowest point) to head_end
+# --height, in meters: sole (the mesh's lowest point) to head_end, the top of the head. Hair or
+# a hat may rise above it.
+BODY_HEIGHT_DEFAULT = 1.8
+BODY_HEIGHT_RANGE = (0.1, 10.0)  # a small creature to a giant
+# What Pusherbot loads, by its own measure: it takes the sole to be this far below the lower toe.
+BODY_GAME_HEIGHT_RANGE = (1.5, 2.1)
+BODY_GAME_TOE_ABOVE_SOLE = 0.04
 # --size: the body's budget, (faces, atlas px). The contract caps triangles at 50,000 and the
 # atlas at 2048 px, and aims for 20,000-40,000 faces: l, m and s meet it. xl and full are for
 # viewers and archives, past its triangle cap. A shape model's mesh has about 770k faces.

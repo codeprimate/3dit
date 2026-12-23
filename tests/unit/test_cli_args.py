@@ -114,6 +114,17 @@ def test_help_version_models_and_usage_errors_import_no_torch(tmp_path):
     assert out.stdout.strip().endswith("[0, 0, 0, 2] []")
 
 
+def test_height_is_meters_for_a_glb_alone():
+    """Guards --height silently ignored by a page, or centimeters making a 165 m giant."""
+    assert cli.parse_args(["a.png", "-f", "glb"])[0].height == 1.8
+    assert cli.parse_args(["a.png", "-f", "glb", "--height", "1.65"])[0].height == 1.65
+    with pytest.raises(UsageError, match="--height needs -f glb"):
+        cli.parse_args(["a.png", "--height", "1.65"])
+    for bad in ("165", "0", "-1", "nan"):
+        with pytest.raises(UsageError, match="between 0.1 and 10 meters"):
+            cli.parse_args(["a.png", "-f", "glb", f"--height={bad}"])
+
+
 def test_repaint_is_off_unless_asked_and_refuses_a_forced_photo():
     """Guards a five-minute repaint nobody asked for, or the flag silently dropped by --as photo."""
     assert cli.parse_args(["a.png"])[0].repaint is False

@@ -45,6 +45,7 @@ class Options:
     verbose: bool = False
     as_kind: SceneKind | None = None  # --as: skip detection
     size: BodySize = C.BODY_SIZE_DEFAULT  # --size: a glb body's faces and atlas
+    height: float = C.BODY_HEIGHT_DEFAULT  # --height: a glb body's, meters
     repaint: bool = False  # --repaint: a sheet colored from generated views, not its panels
     retouch: bool = False  # --retouch: a sheet's paint repaired by a hosted model
     retouch_model: str = C.RETOUCH_MODEL

@@ -65,15 +65,21 @@ class Body:
     radii: dict[str, float]  # collider radius (m) per bone, keyed by its parent joint
 
 
-def to_meters(vertices: np.ndarray, joints: np.ndarray) -> tuple[float, np.ndarray]:
+def to_meters(vertices: np.ndarray, joints: np.ndarray, height: float) -> tuple[float, np.ndarray]:
     """(scale, offset) taking mesh-frame points to the contract's: p * scale + offset.
 
-    The sole is the mesh's lowest point; sole to head_end becomes C.BODY_HEIGHT_M.
+    The sole is the mesh's lowest point; sole to head_end becomes `height`.
     """
     sole = float(vertices[:, 1].min())
-    scale = C.BODY_HEIGHT_M / (float(joints[HEAD_END, 1]) - sole)
+    scale = height / (float(joints[HEAD_END, 1]) - sole)
     pelvis = joints[PELVIS]
     return scale, np.array([-pelvis[0], -sole, -pelvis[2]]) * scale
+
+
+def game_height(joints: np.ndarray) -> float:
+    """A body's height as Pusherbot measures it: from its joints alone, so a few cm off ours."""
+    toe = min(joints[NAMES.index("l_toe"), 1], joints[NAMES.index("r_toe"), 1])
+    return float(joints[HEAD_END, 1] - toe) + C.BODY_GAME_TOE_ABOVE_SOLE
 
 
 def unwrap(
@@ -202,13 +208,15 @@ def build(
     joints: np.ndarray,
     paint: Paint,
     size: str = C.BODY_SIZE_DEFAULT,
+    height: float = C.BODY_HEIGHT_DEFAULT,
     on_paint: Callable[[], None] | None = None,
 ) -> Body:
     """The body from the sheet's mesh and its skeleton (mesh frame, C.RIG_JOINTS order),
     its texture colored by `paint`.
 
     `size` is --size: C.BODY_SIZES gives it the faces and the atlas. A mesh with no more
-    faces than that ships whole.
+    faces than that ships whole. `height` is --height: it scales the finished body, after
+    the texture is painted, so it never changes the paint.
     `on_paint` is called once the mesh, its UVs and its normals are ready, before the first
     texel is painted: the caller's plan marks the end of the mesh's work there.
     """
@@ -232,7 +240,7 @@ def build(
     if on_paint is not None:
         on_paint()
     texture = bake(verts[vmap], normals, faces, uv, px, paint, rig.arms_of(w)[vmap])
-    scale, offset = to_meters(verts, joints)
+    scale, offset = to_meters(verts, joints, height)
     return Body(
         vertices=(verts[vmap] * scale + offset).astype(np.float32),
         normals=normals.astype(np.float32),

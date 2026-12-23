@@ -128,6 +128,13 @@ def test_game_sizes_stay_inside_the_body_contract(size):
     assert px <= CONTRACT["mesh"]["maxTexturePx"]
 
 
+def test_the_games_height_limits_match_the_body_contract():
+    """Guards a height warning that disagrees with what Pusherbot loads."""
+    frame = CONTRACT["frame"]
+    assert list(C.BODY_GAME_HEIGHT_RANGE) == frame["heightRange"]
+    assert frame["toeAboveSole"] == C.BODY_GAME_TOE_ABOVE_SOLE
+
+
 def test_floating_scraps_are_dropped_and_parts_kept():
     """Guards a scrap a cut set loose floating beside the figure, or a held prop deleted."""
     import trimesh

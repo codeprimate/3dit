@@ -110,6 +110,8 @@ Options
   --size SIZE         glb only: the model's faces and texture [l]
                         s 8k, m 20k: 1024 px      l 40k: 2048 px
                         xl 100k, full 500k: 2048 px, past Pusherbot's 50k cap
+  --height METERS     glb only: how tall the model is, soles to the top of the head,
+                      0.1–10 [1.8]. Pusherbot loads 1.5–2.1 and scales them all to 1.8
   --repaint           sheets only: color the figure from six views a paint model draws
                       of it, not from the panels (slow, a cleanup pass; the first use
                       downloads 6.4 GB). The paint is kept: see the sheet's files
@@ -125,7 +127,8 @@ Options
 
 A sheet keeps its mesh and its paint beside the output: NAME.mesh.glb and
 NAME.paint.png. A later run reads them and neither shapes nor paints again. Edit
-or replace the paint and every output wears it; delete it to paint again.
+or replace the paint and every output wears it; delete it to paint again. To make
+an output again at another --size or --height, delete that output alone.
   --verbose           debug logs and tracebacks
   --version, -h, --help
 
@@ -154,6 +157,9 @@ GLB_NEEDS_SHEET = "-f glb needs a character sheet; this image is a photo"
 GLB_NOT_RIGGED = "not rigged ({reason}); -f glb needs a rigged sheet"
 SIZE_NEEDS_GLB = "--size needs -f glb; it sets the model's faces and texture"
 SIZE_UNKNOWN = f"--size must be one of {', '.join(C.BODY_SIZES)}"
+HEIGHT_NEEDS_GLB = "--height needs -f glb; it sets how tall the model is, in meters"
+HEIGHT_PAST_GAME = "Pusherbot will reject this body: {got:.2f} m by its measure, not {lo:g}–{hi:g}"
+SHEET_EXISTS = "{name} exists · delete it to make it again; --force also shapes and paints again"
 REPAINT_NEEDS_SHEET = "--repaint paints character sheets; drop --as photo or --repaint"
 RETOUCH_NEEDS_SHEET = "--retouch works on character sheets; drop --as photo or --retouch"
 RETOUCH_MODEL_ALONE = "--retouch-model needs --retouch"
@@ -173,14 +179,14 @@ class _Parser(argparse.ArgumentParser):
         raise UsageError(message)
 
 
-def _range_arg(flag: str, raw: str, bounds: tuple[float, float]) -> float:
+def _range_arg(flag: str, raw: str, bounds: tuple[float, float], unit: str = "") -> float:
     lo, hi = bounds
     try:
         value = float(raw)
     except ValueError:
         raise UsageError(f"{flag} must be a number") from None
     if not (math.isfinite(value) and lo <= value <= hi):
-        raise UsageError(f"{flag} must be between {lo:g} and {hi:g}")
+        raise UsageError(f"{flag} must be between {lo:g} and {hi:g}{unit}")
     return value
 
 
@@ -195,6 +201,7 @@ def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
     parser.add_argument("-o", "--output", type=Path, default=None)
     parser.add_argument("--as", dest="as_kind", default=None)
     parser.add_argument("--size", default=None)
+    parser.add_argument("--height", default=None)
     parser.add_argument("--repaint", action="store_true")
     parser.add_argument("--retouch", action="store_true")
     parser.add_argument("--retouch-model", default=None)
@@ -231,6 +238,10 @@ def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
         if ns.size.lower() not in C.BODY_SIZES:
             raise UsageError(SIZE_UNKNOWN)
         opts["size"] = ns.size.lower()
+    if ns.height is not None:
+        if fmt != "glb":
+            raise UsageError(HEIGHT_NEEDS_GLB)
+        opts["height"] = _range_arg("--height", ns.height, C.BODY_HEIGHT_RANGE, " meters")
     if ns.repaint and opts.get("as_kind") == "photo":
         raise UsageError(REPAINT_NEEDS_SHEET)
     if ns.retouch and opts.get("as_kind") == "photo":
@@ -416,7 +427,10 @@ class _Run:
         for path in leftovers:
             part_path(path).unlink(missing_ok=True)  # from a run that was killed
         if out.exists() and not opts.force:
-            rep.skipped(name, f"{out.name} exists · --force replaces it")
+            # Pointing a sheet at --force would cost its paint, and a paid retouch again.
+            a_sheet = job.ply_path.with_suffix(C.MESH_SUFFIX).exists()
+            exists = SHEET_EXISTS if a_sheet else "{name} exists · --force replaces it"
+            rep.skipped(name, exists.format(name=out.name))
             return "skipped"
 
         if is_scene(job.input_path):
@@ -982,7 +996,11 @@ class _Run:
             pipe.start("paint")
 
         started = time.perf_counter()
-        body = glb.build(made.mesh, joints, paint, self.options.size, on_paint)
+        size, height = self.options.size, self.options.height
+        body = glb.build(made.mesh, joints, paint, size, height, on_paint)
+        got, (lo, hi) = glb.game_height(body.joints), C.BODY_GAME_HEIGHT_RANGE
+        if not lo <= got <= hi:
+            self.rep.warn(name, HEIGHT_PAST_GAME.format(got=got, lo=lo, hi=hi))
         log.debug("%s: glb body %.1f s", name, time.perf_counter() - started)
         pipe.done(f"{body.texture.shape[0]} px atlas")
         pipe.start("glb")

@@ -143,6 +143,14 @@ For a video of the figure turning full circle, run `3dit hero.png -f mp4`.
 | `xl` | 100,000 | 2048 px |
 | `full` | up to 500,000 | 2048 px |
 
+The model is 1.8 m tall, from its soles to the top of its head. Hair or a hat can rise above that. For another height, add `--height` in meters:
+
+```bash
+3dit hero.png -f glb --height 1.65
+```
+
+Already made `hero.glb`? Delete it first, and only it. 3dit then reuses the shape and colors, so nothing is repainted or paid for again.
+
 Making a game? Run `brew install basis_universal` once, and 3dit adds a compressed texture (KTX2) that uses less graphics memory.
 
 ### Clean up the colors
@@ -186,6 +194,7 @@ Start with `3dit doctor`. It checks your Mac and tells you how to fix what's mis
 | What happened | What to do |
 |---|---|
 | `exists · --force replaces it` | 3dit never overwrites a result. Delete the old file, or add `--force` |
+| `exists · delete it to make it again` | The same, for a character sheet. Delete only the file it names, to keep the shape and colors |
 | A character sheet was treated as a photo | Check [the layout](#what-your-sheet-should-look-like), then add `--as sheet` |
 | A photo was treated as a character sheet | Add `--as photo` |
 | `out of GPU memory` | Close other apps, or use a smaller picture |
@@ -221,6 +230,7 @@ Give it many pictures at once if you like: `3dit *.jpg -f mp4 -o videos/`.
 | `--focal MM` | Photos: the lens's 35 mm-equivalent focal length. Default: read from the photo, else 50 |
 | `--as sheet`, `--as photo` | Skip the automatic detection |
 | `--size SIZE` | The [model's](#use-it-in-blender-or-a-game) level of detail, for `-f glb` |
+| `--height METERS` | How tall the [model](#use-it-in-blender-or-a-game) is, 0.1 to 10, for `-f glb`. Default 1.8 |
 | `--repaint`, `--retouch` | [Clean up a character's colors](#clean-up-the-colors) |
 | `--retouch-model ID` | Use another OpenRouter model for `--retouch` |
 | `--verbose` | Show detailed logs and errors |

@@ -137,7 +137,8 @@ classDiagram
     class Options {
         inputs, format, output
         angle, duration, focal_35mm
-        as_kind, size, repaint, retouch
+        as_kind, size, height
+        repaint, retouch
     }
     class Job {
         input_path
@@ -384,10 +385,11 @@ flowchart TD
     weight --> weld["welds: cut limbs<br/>fused to the body"]
     weld --> uv["xatlas: new UVs,<br/>head at 2x detail"]
     uv --> bake["Bake the texture<br/>from the paint"]
-    bake --> pack["pack: GLB with JPEG,<br/>plus KTX2 if basisu exists"]
+    bake --> scale["to_meters: scale<br/>to --height"]
+    scale --> pack["pack: GLB with JPEG,<br/>plus KTX2 if basisu exists"]
 ```
 
-The file follows the `pusherbot-body 1` contract in [body-model.contract.json](../tests/fixtures/body-model.contract.json), and `tests/body_contract.py` checks it. The contract is copied from the game that reads these files, so change the two together. Weights and UVs stay float32: macOS Preview misreads packed weights and draws the figure exploded.
+The file follows the `pusherbot-body 1` contract in [body-model.contract.json](../tests/fixtures/body-model.contract.json), and `tests/body_contract.py` checks it. The contract is copied from the game that reads these files, so change the two together. `--height` applies last, after every repaint and retouch, so it is in no key or tag and a new height reuses the saved mesh and paint. Pusherbot loads 1.5–2.1 m, measured from the toe joints (`glb.game_height`), then scales every body to 1.8 m. Weights and UVs stay float32: macOS Preview misreads packed weights and draws the figure exploded.
 
 ## Models
 
@@ -429,7 +431,7 @@ Most geometry bugs are frame mix-ups. There are four:
 | **Mesh** | +Y up, front toward +Z, the figure's left toward +X | `shape`, `atlas`, `rig`, `welds`, `unfold`, `repaint` |
 | **Scene** | OpenCV: x right, y down, z forward, camera at the origin | `Scene`, `Placed`, `Rig.joints`, `.ply`, `plan`, `render` |
 | **Viewer** | three.js: y up, looking down −z | `viewer.js` |
-| **Model** | The mesh frame in meters: 1.8 m tall, soles at y = 0, pelvis over the origin | `glb` output |
+| **Model** | The mesh frame in meters: `--height` tall (1.8 by default), soles at y = 0, pelvis over the origin | `glb` output |
 
 ```mermaid
 flowchart LR
