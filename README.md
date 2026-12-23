@@ -5,6 +5,10 @@
 - **Any photo or artwork** becomes a 3D scene. Drag to look around the subject, or save a video that sways gently around it.
 - **A character sheet** (one character drawn from the front, side and back) becomes a complete 3D figure. Turn it all the way around, watch it move, or take it into Blender or a game.
 
+![A character sheet of Abraham Lincoln, and the 3D figure 3dit made from it, turning full circle](docs/demo.webp)
+
+<sub>A character sheet and the model 3dit made from it. Both are in [examples](examples).</sub>
+
 ## Get started
 
 You need a Mac with Apple Silicon (M1 or later) and macOS 14 or later.
@@ -81,6 +85,8 @@ One character, head to toe, on a plain background, in this order:
 │    FRONT         SIDE         BACK   │
 └──────────────────────────────────────┘
 ```
+
+No sheet of your own yet? Try [this one](examples/abe-lincoln-sheet.png), and see [the model it made](examples/abe-lincoln.glb) with `--repaint --retouch -f glb --size m`.
 
 Extra drawings, such as a face close-up or a sword, are fine: 3dit ignores them. If your sheet shows both sides, 3dit uses both.
 
