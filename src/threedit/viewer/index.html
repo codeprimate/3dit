@@ -61,8 +61,7 @@
   .switch-row .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform .15s, background .15s; }
   .switch-row[aria-checked="true"] .track { background: #4f7cff; }
   .switch-row[aria-checked="true"] .track::after { transform: translateX(12px); background: #fff; }
-  .rig-only { display: none; }
-  .rigged .rig-only { display: revert; }
+  .app:not(.rigged) .rig-only { display: none; }
   .rigged .unrigged-only { display: none; }
 
   .controls { display: grid; grid-template-columns: 1fr auto; gap: 9px 12px; margin: 0; align-items: center; }
