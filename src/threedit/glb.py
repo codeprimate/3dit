@@ -416,10 +416,15 @@ def container(doc: dict, buf: _Buffer) -> bytes:
     """A GLB file: the glTF document and its one binary chunk. `doc` gets the buffer's
     accessors, views and length."""
     doc["accessors"], doc["bufferViews"] = buf.accessors, buf.views
-    doc["buffers"] = [{"byteLength": len(buf.data) + (-len(buf.data) % 4)}]
+    binary = bytes(buf.data) + b"\0" * (-len(buf.data) % 4)
+    doc["buffers"] = [{"byteLength": len(binary)}]
+    return encode(doc, binary)
+
+
+def encode(doc: dict, binary: bytes) -> bytes:
+    """A GLB file from a finished document and its binary chunk, padded to 4 bytes."""
     text = json.dumps(doc, separators=(",", ":")).encode()
     text += b" " * (-len(text) % 4)
-    binary = bytes(buf.data) + b"\0" * (-len(buf.data) % 4)
     total = 12 + 8 + len(text) + 8 + len(binary)
     return (
         struct.pack("<III", GLB_MAGIC, GLB_VERSION, total)
@@ -428,3 +433,20 @@ def container(doc: dict, buf: _Buffer) -> bytes:
         + struct.pack("<II", len(binary), CHUNK_BIN)
         + binary
     )
+
+
+def unpack(data: bytes) -> tuple[dict, bytes] | None:
+    """A GLB's document and binary chunk, or None when the bytes are not one."""
+    try:
+        magic, _version, _total = struct.unpack_from("<III", data, 0)
+        text_len, text_kind = struct.unpack_from("<II", data, 12)
+        if magic != GLB_MAGIC or text_kind != CHUNK_JSON:
+            return None
+        doc = json.loads(data[20 : 20 + text_len])
+        start = 20 + text_len
+        bin_len, bin_kind = struct.unpack_from("<II", data, start)
+        if bin_kind != CHUNK_BIN:
+            return None
+        return doc, data[start + 8 : start + 8 + bin_len]
+    except (struct.error, ValueError):
+        return None

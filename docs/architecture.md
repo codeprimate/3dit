@@ -94,6 +94,7 @@ flowchart TD
 | `unfold.py`, `retouch.py` | `--retouch`: flattens and rewraps the paint; the one paid request |
 | `rig.py` | Skeleton, quality gate and bone weights |
 | `glb.py`, `welds.py`, `basis.py` | The `glb` model; cuts limbs fused to the body; KTX2 textures |
+| `edit.py` | `3dit edit`: reads a finished `glb` model and scales it |
 | `page.py`, `spz.py`, `viewer/` | The HTML page, its compressed splats and its JavaScript |
 | `encode.py` | Streams frames to ffmpeg |
 
@@ -389,7 +390,7 @@ flowchart TD
     scale --> pack["pack: GLB with JPEG,<br/>plus KTX2 if basisu exists"]
 ```
 
-The file follows the `pusherbot-body 1` contract in [body-model.contract.json](../tests/fixtures/body-model.contract.json), and `tests/body_contract.py` checks it. The contract is copied from the game that reads these files, so change the two together. `--height` applies last, after every repaint and retouch, so it is in no key or tag and a new height reuses the saved mesh and paint. Pusherbot loads 1.5–2.1 m, measured from the toe joints (`glb.game_height`), then scales every body to 1.8 m. Weights and UVs stay float32: macOS Preview misreads packed weights and draws the figure exploded.
+The file follows the `pusherbot-body 1` contract in [body-model.contract.json](../tests/fixtures/body-model.contract.json), and `tests/body_contract.py` checks it. The contract is copied from the game that reads these files, so change the two together. `--height` applies last, after every repaint and retouch, so it is in no key or tag and a new height reuses the saved mesh and paint. Pusherbot loads 1.5–2.1 m, measured from the toe joints (`glb.game_height`), then scales every body to 1.8 m. `3dit edit` scales a finished file the same way and copies its texture's bytes. It reads the layout `glb.pack` writes, so change the two together and keep older files readable. Weights and UVs stay float32: macOS Preview misreads packed weights and draws the figure exploded.
 
 ## Models
 
@@ -450,7 +451,7 @@ Colors have the same trap. Scenes and `colors()` use **linear** RGB. Images, pai
 - **No surprise overwrites.** Existing outputs, files 3dit did not make and paints the user edited are replaced only with `--force`.
 - **No network** except pinned model downloads and `--retouch`. The API key never reaches a log, an error or a file.
 - **Paid requests never retry.** A failed one leaves every file as it was.
-- **Light start.** `--help`, `doctor`, `models` and usage errors never load a GPU library. Import torch, trimesh, onnxruntime and MLX inside functions. `test_imports.py` lists the modules that must stay light.
+- **Light start.** `--help`, `edit`, `doctor`, `models` and usage errors never load a GPU library. Import torch, trimesh, onnxruntime and MLX inside functions. `test_imports.py` lists the modules that must stay light.
 - **Errors name the fix.** Raise `UsageError` for bad arguments and `JobError` for one failed input. Let bugs raise.
 - **Forbidden imports.** `sharp.cli` and `sharp.utils.gsplat` need CUDA. `rembg` loads a second OpenMP runtime that aborts the process.
 - **Local model files only.** Never load a model by its hub name.

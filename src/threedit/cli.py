@@ -84,6 +84,7 @@ A character sheet becomes a full figure you can turn all the way around.
 
 Usage
   3dit [-f FORMAT] [options] IMAGE...
+  3dit edit MODEL.glb [--height METERS] [-o PATH]
   3dit doctor | models [clear --yes | refresh]
 
   Each IMAGE gets IMAGE.ply (the 3D scene, reused on later runs) and IMAGE.FORMAT.
@@ -132,6 +133,10 @@ an output again at another --size or --height, delete that output alone.
   --verbose           debug logs and tracebacks
   --version, -h, --help
 
+3dit edit changes a finished -f glb model, with no sheet needed. --height scales it in
+place, or into a copy with -o. Without --height it prints the model's height,
+triangles and texture.
+
 Exit: 0 done · 1 an image failed · 2 usage error · 130 interrupted"""
 
 Outcome = Literal["written", "skipped"]
@@ -159,6 +164,8 @@ SIZE_NEEDS_GLB = "--size needs -f glb; it sets the model's faces and texture"
 SIZE_UNKNOWN = f"--size must be one of {', '.join(C.BODY_SIZES)}"
 HEIGHT_NEEDS_GLB = "--height needs -f glb; it sets how tall the model is, in meters"
 HEIGHT_PAST_GAME = "Pusherbot will reject this body: {got:.2f} m by its measure, not {lo:g}–{hi:g}"
+EDIT_WHAT = "give one model to edit: 3dit edit MODEL.glb [--height METERS] [-o PATH]"
+EDIT_NOTHING = "-o needs a change to write; add --height METERS"
 SHEET_EXISTS = "{name} exists · delete it to make it again; --force also shapes and paints again"
 REPAINT_NEEDS_SHEET = "--repaint paints character sheets; drop --as photo or --repaint"
 RETOUCH_NEEDS_SHEET = "--retouch works on character sheets; drop --as photo or --retouch"
@@ -998,9 +1005,8 @@ class _Run:
         started = time.perf_counter()
         size, height = self.options.size, self.options.height
         body = glb.build(made.mesh, joints, paint, size, height, on_paint)
-        got, (lo, hi) = glb.game_height(body.joints), C.BODY_GAME_HEIGHT_RANGE
-        if not lo <= got <= hi:
-            self.rep.warn(name, HEIGHT_PAST_GAME.format(got=got, lo=lo, hi=hi))
+        if warning := _past_game(glb.game_height(body.joints)):
+            self.rep.warn(name, warning)
         log.debug("%s: glb body %.1f s", name, time.perf_counter() - started)
         pipe.done(f"{body.texture.shape[0]} px atlas")
         pipe.start("glb")
@@ -1046,6 +1052,12 @@ class _Run:
                 enc.write(renderer.render(render_plan, k))
                 rep.progress(name, "rendering", k + 1, n)
             rep.step(name, "finishing video")
+
+
+def _past_game(got: float) -> str | None:
+    """The warning for a body Pusherbot won't load, `got` meters tall by its measure."""
+    lo, hi = C.BODY_GAME_HEIGHT_RANGE
+    return None if lo <= got <= hi else HEIGHT_PAST_GAME.format(got=got, lo=lo, hi=hi)
 
 
 def _output_stages(fmt: str, size: BodySize) -> tuple[tuple[str, str, float], ...]:
@@ -1398,6 +1410,61 @@ def doctor_command(
     return doctor.run(ns.json, models, checks)
 
 
+def edit_command(argv: list[str]) -> int:
+    """`3dit edit`: print what a finished model is, or scale it: in place, or to -o."""
+    parser = _Parser(prog="3dit edit", add_help=False, allow_abbrev=False)
+    parser.add_argument("model", nargs="?", type=Path)
+    parser.add_argument("--height", default=None)
+    parser.add_argument("-o", "--output", type=Path, default=None)
+    parser.add_argument("-h", "--help", action="store_true")
+    ns = parser.parse_intermixed_args(argv)
+    if ns.help:
+        print(HELP)
+        return 0
+    if ns.model is None:
+        raise UsageError(EDIT_WHAT)
+    height = None
+    if ns.height is not None:
+        height = _range_arg("--height", ns.height, C.BODY_HEIGHT_RANGE, " meters")
+    if ns.output is not None and height is None:
+        raise UsageError(EDIT_NOTHING)
+    src = ns.model.expanduser()
+    # In place writes through a symlink to the file it names, as an editor would.
+    out = src.resolve() if ns.output is None else resolve_outputs([src], ns.output, "glb")[0][0]
+    try:
+        if ns.output is not None and out.exists():
+            raise JobError(f"{out} exists; delete it, or name another file")
+        _edit(src, out, height)
+    except JobError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    except OSError as err:
+        where = err.filename or src
+        print(f"error: {where}: {err.strerror or err}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _edit(src: Path, out: Path, height: float | None) -> None:
+    from threedit import edit
+
+    model = edit.read(src.read_bytes(), src.name)
+    if height is None:
+        print(src)
+        print(f"height     {model.height:.2f} m, soles to the top of the head")
+        print(f"triangles  {model.triangles:,}")
+        print(f"texture    {model.texture_px} px, {' and '.join(model.textures)}")
+        print(f"made by    {model.made_by}")
+        return
+    data = edit.with_height(model, height)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with atomic(out) as part:
+        part.write_bytes(data)
+    print(f"✓ {tilde(out)}  {model.height:.2f} m → {height:g} m")
+    if warning := _past_game(model.game_height * height / model.height):
+        print(f"warning: {warning}", file=sys.stderr)
+
+
 # --- entry point ---------------------------------------------------------------------------
 
 
@@ -1418,6 +1485,8 @@ def main(
     args = sys.argv[1:] if argv is None else list(argv)
     _interrupt_on_hangup_and_term()
     try:
+        if args[:1] == ["edit"]:
+            return edit_command(args[1:])
         if args[:1] in (["doctor"], ["models"]):
             known = dict(models or registry(models_dir()))
             if cache is not None:

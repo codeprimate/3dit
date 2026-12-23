@@ -186,6 +186,9 @@ def test_a_new_height_scales_the_body_and_keeps_its_repaint_and_paid_retouch(cli
     r = cli.run(src, *flags, "--height", "2")
     assert "delete it to make it again" in r.err and out.read_bytes() == kept
 
+    edited = cli.work / "edited.glb"
+    assert cli.run("edit", out, "--height", "2", "-o", edited).code == 0
+
     out.unlink()
     r = cli.run(src, *flags, "--height", "2")
     assert r.code == 0 and "sheet reused" in r.err, r.err
@@ -199,6 +202,10 @@ def test_a_new_height_scales_the_body_and_keeps_its_repaint_and_paid_retouch(cli
     assert np.allclose(joints2, joints * k, atol=1e-5)
     assert radii2 == pytest.approx({name: v * k for name, v in radii.items()}, abs=2e-4)
     assert texture2 == texture
+
+    points3, joints3, radii3, texture3 = _shape_of(edited.read_bytes())  # `edit` agrees
+    assert np.allclose(points3, points2, atol=1e-5) and np.allclose(joints3, joints2, atol=1e-5)
+    assert radii3 == pytest.approx(radii2, abs=2e-4) and texture3 == texture2
 
 
 def test_a_height_pusherbot_rejects_is_written_with_a_warning(cli):

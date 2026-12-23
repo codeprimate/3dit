@@ -14,8 +14,6 @@ needs the surface in one piece.
 from __future__ import annotations
 
 import hashlib
-import json
-import struct
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -258,20 +256,7 @@ def _chunks(path: Path) -> tuple[dict, bytes] | None:
     """A GLB's document and binary chunk, or None when the file is not one."""
     from threedit import glb
 
-    data = path.read_bytes()
-    try:
-        magic, _version, _total = struct.unpack_from("<III", data, 0)
-        text_len, text_kind = struct.unpack_from("<II", data, 12)
-        if magic != glb.GLB_MAGIC or text_kind != glb.CHUNK_JSON:
-            return None
-        doc = json.loads(data[20 : 20 + text_len])
-        start = 20 + text_len
-        bin_len, bin_kind = struct.unpack_from("<II", data, start)
-        if bin_kind != glb.CHUNK_BIN:
-            return None
-        return doc, data[start + 8 : start + 8 + bin_len]
-    except (struct.error, ValueError):
-        return None
+    return glb.unpack(path.read_bytes())
 
 
 def read_key(path: Path) -> str | None | _Foreign:

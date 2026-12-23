@@ -20,6 +20,7 @@ LIGHT_MODULES = [
     "threedit.warp",
     "threedit.upscale",
     "threedit.encode",
+    "threedit.edit",
 ]
 HEAVY_MODULES = [
     "torch",

@@ -149,7 +149,15 @@ The model is 1.8 m tall, from its soles to the top of its head. Hair or a hat ca
 3dit hero.png -f glb --height 1.65
 ```
 
-Already made `hero.glb`? Delete it first, and only it. 3dit then reuses the shape and colors, so nothing is repainted or paid for again.
+Already made `hero.glb`? Change its height without making it again:
+
+```bash
+3dit edit hero.glb --height 1.65
+```
+
+This takes about a second and works without the sheet. It changes the file itself. To keep the original, add `-o` and a new file name. `3dit edit hero.glb` alone prints the model's height, triangles and texture. It only edits models that came straight from 3dit, not ones saved again by Blender.
+
+To change `--size`, delete `hero.glb`, and only it, then make it again. 3dit reuses the shape and colors, so nothing is repainted or paid for again.
 
 Making a game? Run `brew install basis_universal` once, and 3dit adds a compressed texture (KTX2) that uses less graphics memory.
 
@@ -216,6 +224,7 @@ Start with `3dit doctor`. It checks your Mac and tells you how to fix what's mis
 
 ```
 3dit [options] IMAGE...
+3dit edit MODEL.glb [--height METERS] [-o PATH]
 ```
 
 Give it many pictures at once if you like: `3dit *.jpg -f mp4 -o videos/`.
