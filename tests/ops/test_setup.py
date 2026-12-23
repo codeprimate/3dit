@@ -60,7 +60,7 @@ def test_uv_tool_install_runs_anywhere(clean_copy, tmp_path):
     assert install.returncode == 0, install.stderr
     exe = str(tmp_path / "bin" / "3dit")
     version = _sh(exe, "--version", cwd=tmp_path, env=env)
-    assert version.stdout.strip() == "3dit 0.3.0"
+    assert version.stdout.strip() == "3dit 0.5.0"
     doctor = _sh(exe, "doctor", "--json", cwd=tmp_path, env=env)
     assert set(json.loads(doctor.stdout)) == {"ok", "checks"}
 
