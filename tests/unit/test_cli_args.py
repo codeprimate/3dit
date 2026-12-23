@@ -123,22 +123,23 @@ def test_repaint_is_off_unless_asked_and_refuses_a_forced_photo():
     assert "--repaint" in cli.parse_args(["--help"])[1]
 
 
-def test_repaint_api_flags_refuse_what_they_cannot_do():
+def test_retouch_flags_refuse_what_they_cannot_do():
     """Guards a paid request nobody asked for, or a model id that rewrites the request's URL."""
     plain = cli.parse_args(["a.png"])[0]
-    assert plain.repaint_api is False and plain.repaint_api_model == C.API_PAINT_MODEL
-    asked = cli.parse_args(["a.png", "--repaint-api", "--repaint-api-model", "x/y-1:free"])[0]
-    assert asked.repaint_api and asked.repaint_api_model == "x/y-1:free"
+    assert plain.retouch is False and plain.retouch_model == C.RETOUCH_MODEL
+    asked = cli.parse_args(["a.png", "--retouch", "--retouch-model", "x/y-1:free"])[0]
+    assert asked.retouch and asked.retouch_model == "x/y-1:free"
+    both = cli.parse_args(["a.png", "--repaint", "--retouch"])[0]
+    assert both.repaint and both.retouch
     for args, says in (
-        (["--repaint", "--repaint-api"], "drop one"),
-        (["--repaint-api", "--as", "photo"], "drop --as photo or --repaint-api"),
-        (["--repaint-api-model", "x/y"], "needs --repaint-api"),
+        (["--retouch", "--as", "photo"], "drop --as photo or --retouch"),
+        (["--retouch-model", "x/y"], "needs --retouch"),
         *(
-            (["--repaint-api", "--repaint-api-model", bad], "must look like maker/model")
+            (["--retouch", "--retouch-model", bad], "must look like maker/model")
             for bad in ("x", "x/y/z", "x/y?z", "x/ y", "x/y\n", "")
         ),
     ):
         with pytest.raises(UsageError, match=says):
             cli.parse_args(["a.png", *args])
     usage = cli.parse_args(["--help"])[1]
-    assert "Uploads the sheet" in usage and C.API_PAINT_MODEL in usage
+    assert "Uploads the sheet" in usage and C.RETOUCH_MODEL in usage

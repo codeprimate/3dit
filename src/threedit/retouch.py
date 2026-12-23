@@ -1,4 +1,4 @@
-"""`--repaint-api`'s request: an unfolded paint and its sheet to an image model on OpenRouter.
+"""`--retouch`'s request: an unfolded paint and its sheet to an image model on OpenRouter.
 
 The only code that reads the API key, and the only upload 3dit makes: two images, encoded
 again from their pixels so no file name or metadata goes with them. Each request costs
@@ -27,14 +27,12 @@ from threedit.contracts import JobError, Repaired
 log = logging.getLogger("threedit")
 
 MODELS_PAGE = "openrouter.ai/models?output_modalities=image"
-KEY_MISSING = (
-    f"--repaint-api needs {C.API_PAINT_KEY_VAR}; get a key at openrouter.ai/keys and export it"
-)
-KEY_REFUSED = f"OpenRouter refused the key; check {C.API_PAINT_KEY_VAR}"
+KEY_MISSING = f"--retouch needs {C.RETOUCH_KEY_VAR}; get a key at openrouter.ai/keys and export it"
+KEY_REFUSED = f"OpenRouter refused the key; check {C.RETOUCH_KEY_VAR}"
 MODEL_UNKNOWN = f"OpenRouter has no image model {{model}}; pick one at {MODELS_PAGE}"
 MODEL_UNFIT = (
     "{model} cannot repair a paint: it must take two images and answer in "
-    f"{C.API_PAINT_ASPECT}. Pick another at {MODELS_PAGE}"
+    f"{C.RETOUCH_ASPECT}. Pick another at {MODELS_PAGE}"
 )
 NO_CREDIT = (
     "OpenRouter is out of credit for this key, or has too much in flight; add credits at "
@@ -45,16 +43,16 @@ KEY_LIMIT = (
     "use this model. Check it at openrouter.ai/keys{reason}"
 )
 BUSY = "OpenRouter did not finish the request (HTTP {code}); run again{reason}"
-REFUSED = "OpenRouter refused the request (HTTP {code}); try another --repaint-api-model{reason}"
+REFUSED = "OpenRouter refused the request (HTTP {code}); try another --retouch-model{reason}"
 UNREACHED = "could not reach OpenRouter ({reason}); check the network and run again"
 CUT_OFF = (
     "OpenRouter's answer never arrived ({reason}). It may still be billed: check "
     "openrouter.ai/activity before you run again"
 )
-NO_IMAGE = "{model} sent no image; run again, or try another --repaint-api-model{reason}"
+NO_IMAGE = "{model} sent no image; run again, or try another --retouch-model{reason}"
 UNREADABLE = "OpenRouter sent an answer 3dit cannot read; run again, or update 3dit"
 
-# Tuned with the unfold's layout on API_PAINT_MODEL. It names nothing about the figure.
+# Tuned with the unfold's layout on RETOUCH_MODEL. It names nothing about the figure.
 PROMPT = """\
 Image 1 is a texture map: the painted surface of a 3D character, cut open and laid
 flat. Image 2 is the character sheet showing how that character should look.
@@ -103,11 +101,11 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def has_key() -> bool:
-    return bool(os.environ.get(C.API_PAINT_KEY_VAR, "").strip())
+    return bool(os.environ.get(C.RETOUCH_KEY_VAR, "").strip())
 
 
 def _key() -> str:
-    key = os.environ.get(C.API_PAINT_KEY_VAR, "").strip()
+    key = os.environ.get(C.RETOUCH_KEY_VAR, "").strip()
     if not key:
         raise JobError(KEY_MISSING)
     if not key.isascii() or not key.isprintable() or " " in key:
@@ -120,7 +118,7 @@ def _open(request: urllib.request.Request, timeout: float) -> tuple[bytes, http.
     opener = urllib.request.build_opener(_NoRedirect)
     try:
         with opener.open(request, timeout=timeout) as resp:
-            body = resp.read(C.API_PAINT_ANSWER_MAX_BYTES + 1)
+            body = resp.read(C.RETOUCH_ANSWER_MAX_BYTES + 1)
             headers = resp.headers
     except urllib.error.HTTPError:
         raise
@@ -129,7 +127,7 @@ def _open(request: urllib.request.Request, timeout: float) -> tuple[bytes, http.
     except (OSError, http.client.HTTPException) as err:
         reason = "timed out" if isinstance(err, TimeoutError) else type(err).__name__
         raise JobError(CUT_OFF.format(reason=reason)) from err
-    if len(body) > C.API_PAINT_ANSWER_MAX_BYTES:
+    if len(body) > C.RETOUCH_ANSWER_MAX_BYTES:
         raise JobError(UNREADABLE)
     return body, headers
 
@@ -153,14 +151,14 @@ def _reason(answer: dict[str, Any], key: str = "") -> str:
     said = " ".join(said.split())
     if key:
         said = said.replace(key, "[key]")
-    if len(said) > C.API_PAINT_REASON_CHARS:
-        said = said[: C.API_PAINT_REASON_CHARS - 1] + "\N{HORIZONTAL ELLIPSIS}"
+    if len(said) > C.RETOUCH_REASON_CHARS:
+        said = said[: C.RETOUCH_REASON_CHARS - 1] + "\N{HORIZONTAL ELLIPSIS}"
     return f". It said: {said}"
 
 
 def _error_reason(err: urllib.error.HTTPError, key: str) -> str:
     try:
-        return _reason(_object(err.read(C.API_PAINT_ANSWER_MAX_BYTES)), key)
+        return _reason(_object(err.read(C.RETOUCH_ANSWER_MAX_BYTES)), key)
     except (JobError, OSError, http.client.HTTPException):
         return ""  # the status says enough
 
@@ -200,17 +198,15 @@ def _fits(parameters: dict[str, Any]) -> bool:
     """Whether a provider can take the canvas and the sheet, and answer in the canvas's shape."""
     references = parameters.get("input_references")
     most = references.get("max") if isinstance(references, dict) else None
-    if not isinstance(most, int) or most < C.API_PAINT_REFERENCES:
+    if not isinstance(most, int) or most < C.RETOUCH_REFERENCES:
         return False
-    return "aspect_ratio" not in parameters or _allows(
-        parameters, "aspect_ratio", C.API_PAINT_ASPECT
-    )
+    return "aspect_ratio" not in parameters or _allows(parameters, "aspect_ratio", C.RETOUCH_ASPECT)
 
 
-class OpenRouterRepainter:
-    """An `ApiRepainter` through OpenRouter's image endpoint, with any model that can edit."""
+class OpenRouterRetoucher:
+    """An `Retoucher` through OpenRouter's image endpoint, with any model that can edit."""
 
-    def __init__(self, model: str = C.API_PAINT_MODEL) -> None:
+    def __init__(self, model: str = C.RETOUCH_MODEL) -> None:
         self.model = model
         self._fields: dict[str, str] | None = None  # the optional fields it takes, once known
 
@@ -225,9 +221,9 @@ class OpenRouterRepainter:
         if self._fields is not None:
             return self._fields
         name = urllib.parse.quote(self.model, safe="/:")
-        request = urllib.request.Request(f"{C.API_PAINT_URL}/models/{name}/endpoints")  # noqa: S310
+        request = urllib.request.Request(f"{C.RETOUCH_URL}/models/{name}/endpoints")  # noqa: S310
         try:
-            body, _headers = _open(request, C.API_PAINT_RECORD_TIMEOUT_S)
+            body, _headers = _open(request, C.RETOUCH_RECORD_TIMEOUT_S)
         except urllib.error.HTTPError as err:
             if err.code == 404:
                 raise JobError(MODEL_UNKNOWN.format(model=self.model)) from err
@@ -242,7 +238,7 @@ class OpenRouterRepainter:
         # Any of its providers may get the request, so a field goes only if all of them take it.
         self._fields = {
             field: value
-            for field, value in C.API_PAINT_FIELDS
+            for field, value in C.RETOUCH_FIELDS
             if all(_allows(parameters, field, value) for parameters in able)
         }
         return self._fields
@@ -260,18 +256,18 @@ class OpenRouterRepainter:
             **self.fields(),
         }
         request = urllib.request.Request(  # noqa: S310 - a constant https address
-            C.API_PAINT_URL,
+            C.RETOUCH_URL,
             data=json.dumps(content).encode(),
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
         )
         started = time.monotonic()
         try:
-            body, headers = _open(request, C.API_PAINT_TIMEOUT_S)
+            body, headers = _open(request, C.RETOUCH_TIMEOUT_S)
         except urllib.error.HTTPError as err:
             raise _failure(err, key) from err
         repaired = self._read(_object(body), headers.get("X-Generation-Id"), key)
         log.debug(
-            "repaint-api: %s, generation %s, %dx%d, $%s, %.0f s",
+            "retouch: %s, generation %s, %dx%d, $%s, %.0f s",
             self.model,
             repaired.generation_id,
             repaired.image.shape[1],

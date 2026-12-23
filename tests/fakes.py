@@ -296,7 +296,7 @@ class FakeRepainter:
         self.released += 1
 
 
-class FakeApiRepainter:
+class FakeRetoucher:
     """An image model that rolls the color channels: every painted color changes, while the
     grey ground, the marks and the outline stay. `error` is raised instead of answering."""
 
@@ -357,7 +357,7 @@ class Cli:
             "repaint": FakeRepainter(),
         }
         self.sheet_factory_calls: list[str] = []
-        self.api = FakeApiRepainter()
+        self.api = FakeRetoucher()
         self.api_models: list[str] = []
         self.capsys = capsys
 
@@ -374,7 +374,7 @@ class Cli:
         self.sheet_factory_calls.append(kind)
         return self.sheet_tools[kind]
 
-    def _api_factory(self, model: str) -> FakeApiRepainter:
+    def _api_factory(self, model: str) -> FakeRetoucher:
         self.api_models.append(model)
         return self.api
 

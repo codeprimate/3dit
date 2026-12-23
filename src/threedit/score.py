@@ -186,11 +186,11 @@ def check_scene(ply: Path, img: SourceImage) -> None:
             f"run `3dit {img.path.name} -f ply --force` without --repaint first"
         )
     source = atlas.read_source(atlas.paint_path(ply)) or ""  # any model may have painted it
-    if atlas.painted_by(source) and key in {
+    if atlas.retouched_by(source) and key in {
         scene.sheet_key(img.sha256, v, source) for v in versions
     }:
         raise JobError(
-            f"{ply.name} was repainted by an image model, and the score compares colors against "
+            f"{ply.name} was retouched by an image model, and the score compares colors against "
             f"the panels; copy {img.path.name} to another folder and run `3dit "
             f"{img.path.name} -f ply` there, which keeps the paint you paid for"
         )

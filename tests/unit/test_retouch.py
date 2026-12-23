@@ -14,9 +14,9 @@ import pytest
 from PIL import Image
 
 from threedit import constants as C
-from threedit import repaint_api
+from threedit import retouch
 from threedit.contracts import JobError
-from threedit.repaint_api import OpenRouterRepainter
+from threedit.retouch import OpenRouterRetoucher
 
 KEY = "sk-or-test-not-a-real-key"
 CANVAS = np.full((6, 8, 3), 128, np.uint8)
@@ -94,8 +94,8 @@ def service(monkeypatch):
     )
     thread.start()
     fake.base = f"http://127.0.0.1:{httpd.server_port}"
-    monkeypatch.setattr(C, "API_PAINT_URL", f"{fake.base}/api/v1/images")
-    monkeypatch.setenv(C.API_PAINT_KEY_VAR, KEY)
+    monkeypatch.setattr(C, "RETOUCH_URL", f"{fake.base}/api/v1/images")
+    monkeypatch.setenv(C.RETOUCH_KEY_VAR, KEY)
     yield fake
     fake.wait.set()
     httpd.shutdown()
@@ -112,25 +112,25 @@ def _sent_image(service, index: int) -> Image.Image:
 
 def _fails(match: str, canvas=CANVAS, sheet=SHEET) -> str:
     with pytest.raises(JobError, match=match) as err:
-        OpenRouterRepainter().repair(canvas, sheet)
+        OpenRouterRetoucher().repair(canvas, sheet)
     assert KEY not in str(err.value)
     return str(err.value)
 
 
 def test_a_repair_returns_the_image_its_cost_and_its_id(service):
     """Guards a paid answer lost, or its price hidden from the owner."""
-    got = OpenRouterRepainter().repair(CANVAS, SHEET)
+    got = OpenRouterRetoucher().repair(CANVAS, SHEET)
     assert np.array_equal(got.image, ANSWER)
     assert (got.cost, got.generation_id) == (0.0785, "gen-1")
 
 
 def test_the_request_holds_two_bare_images_in_order_and_nothing_else(service):
     """Guards file names or metadata leaving the machine, and a model repairing the sheet."""
-    OpenRouterRepainter().repair(CANVAS, SHEET)
+    OpenRouterRetoucher().repair(CANVAS, SHEET)
     path, headers, body = service.posts[0]
     assert path == "/api/v1/images" and headers["Authorization"] == f"Bearer {KEY}"
-    assert set(body) == {"model", "prompt", "input_references", *dict(C.API_PAINT_FIELDS)}
-    assert body["model"] == C.API_PAINT_MODEL and "Image 1" in body["prompt"]
+    assert set(body) == {"model", "prompt", "input_references", *dict(C.RETOUCH_FIELDS)}
+    assert body["model"] == C.RETOUCH_MODEL and "Image 1" in body["prompt"]
     assert len(body["input_references"]) == 2
     for i, pixels in enumerate((CANVAS, SHEET)):
         image = _sent_image(service, i)
@@ -142,14 +142,14 @@ def test_a_transparent_sheet_is_sent_on_white(service):
     sheet = np.zeros((2, 2, 4), np.uint8)
     sheet[0, 0] = (10, 20, 30, 255)
     sheet[1, 1] = (255, 0, 0, 0)
-    OpenRouterRepainter().repair(CANVAS, sheet)
+    OpenRouterRetoucher().repair(CANVAS, sheet)
     sent = np.asarray(_sent_image(service, 1))
     assert sent[0, 0].tolist() == [10, 20, 30] and sent[1, 1].tolist() == [255, 255, 255]
 
 
 def test_the_model_is_checked_once_and_without_the_key(service):
     """Guards the key sent where none is needed, and a lookup for every sheet of a batch."""
-    repainter = OpenRouterRepainter("maker/some-model:free")
+    repainter = OpenRouterRetoucher("maker/some-model:free")
     repainter.repair(CANVAS, SHEET)
     repainter.repair(CANVAS, SHEET)
     ((path, headers),) = service.gets
@@ -163,7 +163,7 @@ def test_a_field_one_provider_does_not_list_is_left_out(service):
     del plain["background"]
     plain["resolution"]["values"] = ["1K"]
     service.record = (200, _record(GOOGLE, plain), {})
-    OpenRouterRepainter().repair(CANVAS, SHEET)
+    OpenRouterRetoucher().repair(CANVAS, SHEET)
     body = service.posts[0][2]
     assert "background" not in body and "resolution" not in body
     assert body["aspect_ratio"] == "4:3"
@@ -197,17 +197,17 @@ def test_a_model_that_cannot_do_it_fails_before_anything_is_paid(service, record
 def test_a_missing_or_broken_key_sends_nothing_and_is_never_shown(service, monkeypatch, key):
     """Guards http.client quoting a mistyped key in its own error."""
     if key is None:
-        monkeypatch.delenv(C.API_PAINT_KEY_VAR)
+        monkeypatch.delenv(C.RETOUCH_KEY_VAR)
     else:
-        monkeypatch.setenv(C.API_PAINT_KEY_VAR, key)
-    _fails(C.API_PAINT_KEY_VAR)
+        monkeypatch.setenv(C.RETOUCH_KEY_VAR, key)
+    _fails(C.RETOUCH_KEY_VAR)
     assert service.posts == []
 
 
 @pytest.mark.parametrize(
     ("answer", "says"),
     [
-        ((401, _error("bad"), {}), f"refused the key; check {C.API_PAINT_KEY_VAR}"),
+        ((401, _error("bad"), {}), f"refused the key; check {C.RETOUCH_KEY_VAR}"),
         ((402, _error("credits"), {}), "add credits"),
         ((403, _error("limit reached"), {}), "spending limit.*limit reached"),
         ((400, _error("no such field"), {}), "HTTP 400.*no such field"),
@@ -237,14 +237,14 @@ def test_a_servers_long_message_is_cut_and_never_echoes_the_key(service):
 
 def test_a_timeout_warns_that_the_request_may_be_billed(service, monkeypatch):
     """Guards the owner paying again for an answer that was merely slow."""
-    monkeypatch.setattr(C, "API_PAINT_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(C, "RETOUCH_TIMEOUT_S", 0.2)
     service.wait.clear()
     _fails("timed out.*may still be billed")
 
 
 def test_no_connection_says_to_check_the_network(monkeypatch):
     """Guards a traceback when offline. Also proves the suite's guard: the port is closed."""
-    monkeypatch.setenv(C.API_PAINT_KEY_VAR, KEY)
+    monkeypatch.setenv(C.RETOUCH_KEY_VAR, KEY)
     message = _fails("could not reach OpenRouter.*check the network")
     assert "billed" not in message
 
@@ -258,7 +258,7 @@ def test_a_redirect_is_refused_and_the_key_stays_home(service):
 
 def test_an_endless_answer_is_dropped(service, monkeypatch):
     """Guards an answer that fills the memory."""
-    monkeypatch.setattr(C, "API_PAINT_ANSWER_MAX_BYTES", 400)
+    monkeypatch.setattr(C, "RETOUCH_ANSWER_MAX_BYTES", 400)
     service.record = (200, _record({"input_references": {"max": 2}}), {})
     service.answer = (200, b" " * 401, {})
     _fails("cannot read")
@@ -267,13 +267,13 @@ def test_an_endless_answer_is_dropped(service, monkeypatch):
 def test_the_log_names_the_request_but_not_the_key(service, caplog):
     """Guards the key in --verbose output, which people paste into bug reports."""
     with caplog.at_level(logging.DEBUG):
-        OpenRouterRepainter().repair(CANVAS, SHEET)
+        OpenRouterRetoucher().repair(CANVAS, SHEET)
     assert "gen-1" in caplog.text and "0.0785" in caplog.text
     assert KEY not in caplog.text
 
 
 def test_the_prompt_names_every_panel_the_canvas_draws():
     """Guards the prompt describing panels that the unfold renamed or dropped."""
-    for row in C.API_PAINT_ROWS:
+    for row in C.RETOUCH_ROWS:
         for name, _chain, _columns in row:
-            assert name in repaint_api.PROMPT
+            assert name in retouch.PROMPT

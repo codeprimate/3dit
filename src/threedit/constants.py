@@ -196,9 +196,9 @@ SHEET_STAGE_ROWS = {
     "rig": ("rig", 10.0),
     # The unwrap is most of it: 37 s on a 640k-face mesh; a saved mesh keeps its own.
     "atlas": ("unwrap and paint", 60.0),
-    # --repaint-api
+    # --retouch
     "unfold": ("unfold", 5.0),
-    "request": ("repaint by image model", 40.0),
+    "request": ("retouch by image model", 40.0),
     "wrap": ("wrap", 8.0),
 }
 SHEET_OUTPUT_STAGES = {
@@ -424,7 +424,7 @@ BODY_ROUGHNESS = 0.9  # painted color, not a shiny surface; metallic is 0
 # shapes nor paints again, and the owner may edit or replace the paint.
 MESH_SUFFIX = ".mesh.glb"  # the shaped mesh with its UVs, in the shape model's frame
 PAINT_SUFFIX = ".paint.png"  # the paint, as that mesh's UV atlas
-BEFORE_SUFFIX = ".before" + PAINT_SUFFIX  # the paint --repaint-api started from
+BEFORE_SUFFIX = ".before" + PAINT_SUFFIX  # the paint --retouch started from
 MESH_VERSION = 1  # in the mesh's key: raise it when the mesh or its UVs are made another way
 MESH_EXTRAS = "threedit"  # asset.extras: {"key": ...}
 PAINT_ATLAS_PX = 2048
@@ -436,14 +436,17 @@ PAINT_NEIGHBORS = 4  # atlas texels a point blends its color from
 PAINT_PANELS = f"panels/{SHEET_PIPELINE_VERSION}"
 PAINT_REPAINT_PREFIX = "repaint/"
 PAINT_OWN = "own"  # an image with no tag: the owner's
-API_PAINT_PREFIX = "repaint-api/"  # then the model's id and API_PAINT_VERSION
-API_PAINT_VERSION = 1  # raise it when an answer is worth paying for again
-# Repaint through an API (unfold.py): the painted figure unrolled flat, one panel per part,
+# Then the model's id, RETOUCH_VERSION, RETOUCH_ON and the tag of the paint it began from.
+# The prefix is the flag's name in 0.2.0: changing it would drop paints already paid for.
+RETOUCH_PREFIX = "repaint-api/"
+RETOUCH_ON = " on "
+RETOUCH_VERSION = 1  # raise it when an answer is worth paying for again
+# Retouch (unfold.py): the painted figure unrolled flat, one panel per part,
 # for an image model to repair. Lengths marked h are shares of the figure's height.
-API_PAINT_CANVAS = (2048, 1536)  # px, 4:3
-API_PAINT_GRAY = 128  # the canvas behind the panels
+RETOUCH_CANVAS = (2048, 1536)  # px, 4:3
+RETOUCH_GRAY = 128  # the canvas behind the panels
 # Rows of (label, the joints of the part's axis, the bone-weight columns that are the part).
-API_PAINT_ROWS = (
+RETOUCH_ROWS = (
     (
         ("HEAD", ("neck", "head_end"), ("neck", "head")),
         ("TORSO", ("pelvis", "neck"), ("pelvis", "spine", "chest")),
@@ -457,54 +460,54 @@ API_PAINT_ROWS = (
         ("LEFT LEG", ("l_hip", "l_knee", "l_ankle"), ("l_hip", "l_knee", "l_ankle")),
     ),
 )  # fmt: skip
-API_PAINT_UPWARD = ("HEAD", "TORSO")  # axes that run up the figure; a limb's runs down
-API_PAINT_HANDS = ("l_wrist", "r_wrist")  # columns that keep their paint: fingers do not unroll
-API_PAINT_GAP = 72  # px, at least, between panels and to the canvas's sides
-API_PAINT_ROW_GAP = 28  # px, at least, under each row: its lower marks
-API_PAINT_LABEL_SPACE = 66  # px above each row: its upper marks and labels
-API_PAINT_LABEL_PX = 26
-API_PAINT_MARK_HALF = 9  # px: a mark is a 19 px checker of two black and two white squares
-API_PAINT_MARK_OUT = 14  # px from a panel's corner to its mark's center
-API_PAINT_FILL = 6  # px: how far a drawn pixel spreads into the pinholes around it
+RETOUCH_UPWARD = ("HEAD", "TORSO")  # axes that run up the figure; a limb's runs down
+RETOUCH_HANDS = ("l_wrist", "r_wrist")  # columns that keep their paint: fingers do not unroll
+RETOUCH_GAP = 72  # px, at least, between panels and to the canvas's sides
+RETOUCH_ROW_GAP = 28  # px, at least, under each row: its lower marks
+RETOUCH_LABEL_SPACE = 66  # px above each row: its upper marks and labels
+RETOUCH_LABEL_PX = 26
+RETOUCH_MARK_HALF = 9  # px: a mark is a 19 px checker of two black and two white squares
+RETOUCH_MARK_OUT = 14  # px from a panel's corner to its mark's center
+RETOUCH_FILL = 6  # px: how far a drawn pixel spreads into the pinholes around it
 # How far a texel trusts the answer: the product of ramps, each (0 at, 1 at).
-API_PAINT_FACING = (0.20, 0.50)  # normal along the way out from the axis; slants smear
-API_PAINT_DEPTH = (0.016, 0.008)  # h under the outermost surface, the one the panel shows
+RETOUCH_FACING = (0.20, 0.50)  # normal along the way out from the axis; slants smear
+RETOUCH_DEPTH = (0.016, 0.008)  # h under the outermost surface, the one the panel shows
 # Where two parts meet, the rig hands slivers of one to the other, and the model paints them
 # as what they sit among. There the answer must be the same material as the paint was.
-API_PAINT_SHARE = (0.60, 0.90)  # of its bone weight on its panel's part: beyond, no such test
-API_PAINT_MATERIAL = (45.0, 20.0)  # levels of hue change (color less its own gray)
-API_PAINT_HAND = (0.25, 0.50)  # of its bone weight on a hand: from here on its paint is kept
+RETOUCH_SHARE = (0.60, 0.90)  # of its bone weight on its panel's part: beyond, no such test
+RETOUCH_MATERIAL = (45.0, 20.0)  # levels of hue change (color less its own gray)
+RETOUCH_HAND = (0.25, 0.50)  # of its bone weight on a hand: from here on its paint is kept
 # The rest of the paint takes the color change of the trusted texels around it.
-API_PAINT_SURE = 0.9  # trust that makes a texel one of those
-API_PAINT_TONE_SAMPLES = 40_000  # of them, at most: neighbors carry nearly the same change
-API_PAINT_TONE_NEIGHBORS = 16
-API_PAINT_TONE_TURN = 0.10  # h: how far off a neighbor counts when its normal is 60 degrees away
-API_PAINT_TONE_REACH = 0.04  # h: the change fades to a third this far from a trusted texel
+RETOUCH_SURE = 0.9  # trust that makes a texel one of those
+RETOUCH_TONE_SAMPLES = 40_000  # of them, at most: neighbors carry nearly the same change
+RETOUCH_TONE_NEIGHBORS = 16
+RETOUCH_TONE_TURN = 0.10  # h: how far off a neighbor counts when its normal is 60 degrees away
+RETOUCH_TONE_REACH = 0.04  # h: the change fades to a third this far from a trusted texel
 # Whether an answer still lies on the canvas it was drawn from.
-API_PAINT_ASPECT_TOLERANCE = 0.01
-API_PAINT_MARK_SEARCH = 14  # px each way
-API_PAINT_MARK_SCORE = 0.6  # correlation, at least, for a mark to count as found
-API_PAINT_MARK_SHIFT = 2.0  # px, at most
-API_PAINT_EDGE_BAND = 12  # px each side of a panel's outline
-API_PAINT_EDGE_CONTRAST = 24  # levels from the background for a pixel to count as figure
-API_PAINT_EDGE_MATCH = 0.75  # of the figure in that band, at least, must stay in place
-# The request that repairs the unfold (repaint_api.py).
-API_PAINT_URL = "https://openrouter.ai/api/v1/images"
-API_PAINT_MODEL = "google/gemini-nano-banana-3"  # what the prompt and the checks are tuned on
-API_PAINT_MODEL_ID = r"[A-Za-z0-9._-]+/[A-Za-z0-9._:-]+"  # maker/model: it goes into a URL
-API_PAINT_KEY_VAR = "OPENROUTER_API_KEY"
-API_PAINT_REFERENCES = 2  # the images a model must take: the canvas, then the sheet
-API_PAINT_ASPECT = "4:3"  # API_PAINT_CANVAS's
+RETOUCH_ASPECT_TOLERANCE = 0.01
+RETOUCH_MARK_SEARCH = 14  # px each way
+RETOUCH_MARK_SCORE = 0.6  # correlation, at least, for a mark to count as found
+RETOUCH_MARK_SHIFT = 2.0  # px, at most
+RETOUCH_EDGE_BAND = 12  # px each side of a panel's outline
+RETOUCH_EDGE_CONTRAST = 24  # levels from the background for a pixel to count as figure
+RETOUCH_EDGE_MATCH = 0.75  # of the figure in that band, at least, must stay in place
+# The request that repairs the unfold (retouch.py).
+RETOUCH_URL = "https://openrouter.ai/api/v1/images"
+RETOUCH_MODEL = "google/gemini-nano-banana-3"  # what the prompt and the checks are tuned on
+RETOUCH_MODEL_ID = r"[A-Za-z0-9._-]+/[A-Za-z0-9._:-]+"  # maker/model: it goes into a URL
+RETOUCH_KEY_VAR = "OPENROUTER_API_KEY"
+RETOUCH_REFERENCES = 2  # the images a model must take: the canvas, then the sheet
+RETOUCH_ASPECT = "4:3"  # RETOUCH_CANVAS's
 # Sent only to a model whose record lists them. 2K comes back as 2336x1752.
-API_PAINT_FIELDS = (
+RETOUCH_FIELDS = (
     ("resolution", "2K"),
-    ("aspect_ratio", API_PAINT_ASPECT),
+    ("aspect_ratio", RETOUCH_ASPECT),
     ("background", "opaque"),
 )
-API_PAINT_RECORD_TIMEOUT_S = 30
-API_PAINT_TIMEOUT_S = 300  # an answer takes 25 to 45 s
-API_PAINT_ANSWER_MAX_BYTES = 64 * 1024 * 1024  # a 2K answer is about 8 MB as base64
-API_PAINT_REASON_CHARS = 200  # of the server's own words in an error
+RETOUCH_RECORD_TIMEOUT_S = 30
+RETOUCH_TIMEOUT_S = 300  # an answer takes 25 to 45 s
+RETOUCH_ANSWER_MAX_BYTES = 64 * 1024 * 1024  # a 2K answer is about 8 MB as base64
+RETOUCH_REASON_CHARS = 200  # of the server's own words in an error
 # Welds (welds.py): limbs the shape model fused to the body, found in two X poses and cut.
 BODY_WELD_ARM_OUT_DEG = 120.0  # each arm from straight down: 30 degrees above level
 BODY_WELD_LEG_OUT_DEG = 25.0  # each leg from straight down

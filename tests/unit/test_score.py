@@ -150,8 +150,8 @@ def test_check_scene_refuses_what_it_cannot_score(tmp_path):
     _ply(ply, scene.sheet_key(img.sha256, paint=C.PAINT_REPAINT))
     with pytest.raises(JobError, match="is repainted.*without --repaint"):
         score.check_scene(ply, img)
-    tag = atlas.api_tag("maker/any-model")  # only the paint beside it knows which model
+    tag = atlas.retouch_tag("maker/any-model", C.PAINT_REPAINT)  # read from its paint
     _ply(ply, scene.sheet_key(img.sha256, paint=tag))
     atlas.save_paint(atlas.paint_path(ply), np.zeros((8, 8, 3), np.uint8), tag)
-    with pytest.raises(JobError, match="repainted by an image model.*another folder"):
+    with pytest.raises(JobError, match="retouched by an image model.*another folder"):
         score.check_scene(ply, img)

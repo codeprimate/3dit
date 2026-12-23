@@ -249,8 +249,8 @@ def test_doctor_says_whether_the_api_key_is_set_and_never_what_it_is(cli, monkey
     from threedit import doctor
 
     key = "sk-or-test-not-a-real-key"
-    for value, says in ((None, "not set; only --repaint-api needs it"), (key, "KEY set")):
+    for value, says in ((None, "not set; only --retouch needs it"), (key, "KEY set")):
         if value:
-            monkeypatch.setenv(C.API_PAINT_KEY_VAR, value)
+            monkeypatch.setenv(C.RETOUCH_KEY_VAR, value)
         r = cli.run("doctor", checks=[doctor._api_key])
         assert r.code == 0 and says in r.out and key not in r.out

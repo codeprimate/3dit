@@ -54,9 +54,9 @@ Each photo gets two files beside it: `photo.ply`, the 3D scene, and `photo.<form
 | `--as sheet\|photo` | Treat every image as a character sheet, or as a photo. Default: 3dit decides. |
 | `--size SIZE` | `-f glb` only: the model's triangles and texture, `s`, `m`, `l`, `xl` or `full`. Default `l`. See [Models for Pusherbot](#models-for-pusherbot). |
 | `--repaint` | Character sheets only: color the figure from six views a paint model draws of it, not from the sheet's panels. One consistent figure from every angle, with less of the panels' fine detail. The head is painted a second time on its own, so the face gets the detail a whole figure leaves no room for. Slow by design, as a cleanup pass: two passes of 20 steps, about 10 minutes on an M1 Max. The paint is saved and kept. Each new paint is a new draw: delete `NAME.paint.png` to try again. |
-| `--repaint-api` | Character sheets only: have a hosted image model repair the paint. **Uploads two images** to [OpenRouter](https://openrouter.ai), the sheet and its paint unfolded flat, and costs about $0.08 a sheet. Needs `OPENROUTER_API_KEY`. Adds about a minute. Use it or `--repaint`, not both. See [Repair the paint with an image model](#repair-the-paint-with-an-image-model). |
-| `--repaint-api-model ID` | The OpenRouter model that repairs it. Default `google/gemini-nano-banana-3`, the only one 3dit is tuned on. |
-| `--force` | Replace outputs that already exist. A sheet is shaped and painted again, and with `--repaint-api` paid for again. |
+| `--retouch` | Character sheets only: have a hosted image model retouch the paint. **Uploads two images** to [OpenRouter](https://openrouter.ai), the sheet and its paint unfolded flat, and costs about $0.08 a sheet. Needs `OPENROUTER_API_KEY`. Adds about a minute. Add `--repaint` for the cleanest figure: it is repainted first, then retouched. See [Retouch the paint with an image model](#retouch-the-paint-with-an-image-model). |
+| `--retouch-model ID` | The OpenRouter model that retouches it. Default `google/gemini-nano-banana-3`, the only one 3dit is tuned on. |
+| `--force` | Replace outputs that already exist. A sheet is shaped and painted again, and with `--retouch` paid for again. |
 | `--verbose` | Debug logs and full tracebacks. |
 
 How runs behave:
@@ -111,31 +111,37 @@ Every sheet run saves two files beside the output:
 
 | File | Holds |
 |---|---|
-| `hero.mesh.glb` | The shaped mesh with its UV layout. Opens in Blender or any glTF viewer, wearing the paint. |
+| `hero.mesh.glb` | The shaped mesh with its UV layout. Opens in Blender or any glTF viewer, wearing whatever `hero.paint.png` holds now: it links to that file and has no paint of its own. |
 | `hero.paint.png` | The paint, as that mesh's texture atlas (2048 px). |
 
 Every color in every output is read from the paint, so the page, the video, the scene and the body always show the same figure.
 
 - **A later run reads both** and neither shapes nor paints again. It still solves the rig, in about 10 seconds.
-- **Edit or replace the paint** and the next output wears it. Any square size works. An image you saved yourself is yours: 3dit never paints over it without `--force`. `--repaint-api` repairs it and keeps your copy.
+- **Edit or replace the paint** and the next output wears it. Any square size works. An image you saved yourself is yours: 3dit never paints over it without `--force`. `--retouch` works from it and keeps your copy.
 - **Delete the paint** to have it painted again on the same mesh, from the panels or with `--repaint`.
 - **`--repaint`** replaces a paint that came from the panels. A repaint is kept when you leave the flag out, so a page made after a repainted body matches it.
 - **`--force`** shapes and paints again.
 - **A paint is never an input.** `3dit *.png` skips every `.paint.png`.
 
-### Repair the paint with an image model
+### Retouch the paint with an image model
 
-The sheet's panels never agree perfectly, so the paint has seams and stray patches. `--repaint-api` unfolds it into six flat panels (head, torso, arms, legs), asks an image model to repair them to match the sheet, and wraps the answer back on.
+The sheet's panels never agree perfectly, so the paint has seams and stray patches. `--retouch` unfolds it into six flat panels (head, torso, arms, legs), asks an image model to repair them to match the sheet, and wraps the answer back on.
 
 ```bash
 export OPENROUTER_API_KEY=...            # from openrouter.ai/keys
-3dit hero-sheet.png --repaint-api
+3dit hero-sheet.png --repaint --retouch
 ```
 
+| Flags | Starts from | Gives |
+|---|---|---|
+| `--retouch` | The paint the sheet wears now: the panels', a repaint or yours | Closest to the sheet, in about a minute. From the panels' paint, blotched hands and smears the unfold hides stay |
+| `--repaint --retouch` | A repaint, made first if there is none | The cleanest figure, hands included. About 10 minutes more, and colors drift further from the sheet |
+
+
 - **What leaves your Mac:** those two images and a fixed prompt. No file name, no metadata. Without the flag, 3dit uploads nothing.
-- **You pay once.** The repaired paint is kept, and later runs reuse it with or without the flag. 3dit never retries a request by itself.
-- **The paint it began from** is kept as `hero-sheet.before.paint.png`. Rename it to `hero-sheet.paint.png` to undo the repair.
-- **For another try,** delete `hero-sheet.paint.png` and the output, then run again. Each request is a new draw.
+- **You pay once.** The retouched paint is kept, and later runs reuse it with or without the flag. 3dit never retries a request by itself.
+- **The paint it began from** is kept as `hero-sheet.before.paint.png`. Rename it to `hero-sheet.paint.png` to undo the retouch, or to compare: `hero-sheet.mesh.glb` and the output both wear the retouched paint.
+- **For another try,** delete `hero-sheet.paint.png` and the output, then run again. It starts from the same `before`. Each request is a new draw.
 - **Bad answers are refused.** If the model moved or redrew the figure, the run fails and your files stay as they were. The request is still billed.
 - **Hands, the top of a hat's brim and the inside of a collar** keep their old paint: the unfold does not show them.
 

@@ -17,5 +17,5 @@ def small_paint_atlas(request, monkeypatch):
 def no_paid_requests(monkeypatch):
     """A test that forgets its fake image service fails at a closed port: it can neither
     spend the owner's money nor upload anything."""
-    monkeypatch.delenv(C.API_PAINT_KEY_VAR, raising=False)
-    monkeypatch.setattr(C, "API_PAINT_URL", "http://127.0.0.1:9/api/v1/images")
+    monkeypatch.delenv(C.RETOUCH_KEY_VAR, raising=False)
+    monkeypatch.setattr(C, "RETOUCH_URL", "http://127.0.0.1:9/api/v1/images")

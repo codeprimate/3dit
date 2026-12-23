@@ -113,7 +113,7 @@ def test_panels_and_marks_never_overlap_whatever_the_figures_shape(body, scale):
     mesh = dataclasses.replace(body.mesh, vertices=body.mesh.vertices * np.float32(scale))
     made = unfold.unfold(mesh, _smooth(body), body.joints * scale, body.weights)
     used = np.zeros(made.canvas.shape[:2], int)
-    half = C.API_PAINT_MARK_HALF
+    half = C.RETOUCH_MARK_HALF
     for box in made.boxes.values():
         assert box.x >= 0 and box.y >= 0
         used[box.y : box.y + box.height, box.x : box.x + box.width] += 1
@@ -187,7 +187,7 @@ def _moved(image: np.ndarray, box: unfold.Box, by: int, margin: int) -> np.ndarr
     out = image.copy()
     rows = slice(box.y - margin, box.y + box.height + margin)
     left, right = box.x - margin, box.x + box.width + margin
-    out[rows, left : right + by] = C.API_PAINT_GRAY
+    out[rows, left : right + by] = C.RETOUCH_GRAY
     out[rows, left + by : right + by] = image[rows, left:right]
     return out
 
@@ -199,10 +199,10 @@ def _spoiled(sent, how: str) -> np.ndarray:
     if how == "unmarked":
         x, y = box.marks()[0]
         image = image.copy()
-        image[y - 10 : y + 11, x - 10 : x + 11] = C.API_PAINT_GRAY
+        image[y - 10 : y + 11, x - 10 : x + 11] = C.RETOUCH_GRAY
         return image
     if how == "shifted":  # the panel and its marks together
-        return _moved(image, box, 4, C.API_PAINT_MARK_OUT + C.API_PAINT_MARK_HALF + 1)
+        return _moved(image, box, 4, C.RETOUCH_MARK_OUT + C.RETOUCH_MARK_HALF + 1)
     return _moved(image, box, 10, 0)  # the figure alone, its marks in place
 
 

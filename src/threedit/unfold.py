@@ -38,7 +38,7 @@ class Box:
 
     def marks(self) -> np.ndarray:
         """(4, 2) the centers of its registration marks, (x, y)."""
-        out = C.API_PAINT_MARK_OUT
+        out = C.RETOUCH_MARK_OUT
         xs, ys = (self.x - out, self.x + self.width - 1 + out), (self.y - out,)
         ys = (*ys, self.y + self.height - 1 + out)
         return np.array([(x, y) for x in xs for y in ys])
@@ -109,19 +109,19 @@ def _unroll(points: np.ndarray, normals: np.ndarray, chain: np.ndarray, up: bool
 def _layout(sizes: list[list[tuple[str, float, float]]]) -> tuple[dict[str, Box], float]:
     """Each panel's box and the one scale (px per unit) all share: the largest that fits.
     `sizes` holds rows of (label, width, height) in the mesh frame."""
-    width, height = C.API_PAINT_CANVAS
-    room = height - len(sizes) * (C.API_PAINT_LABEL_SPACE + C.API_PAINT_ROW_GAP)
+    width, height = C.RETOUCH_CANVAS
+    room = height - len(sizes) * (C.RETOUCH_LABEL_SPACE + C.RETOUCH_ROW_GAP)
     scale = room / sum(max(h for _n, _w, h in row) for row in sizes)
     for row in sizes:
-        free = width - C.API_PAINT_GAP * (len(row) + 1)
+        free = width - C.RETOUCH_GAP * (len(row) + 1)
         scale = min(scale, free / sum(w for _n, w, _h in row))
     boxes: dict[str, Box] = {}
     px = [[(n, max(int(w * scale), 1), max(int(h * scale), 1)) for n, w, h in r] for r in sizes]
     tall = [max(h for _n, _w, h in row) for row in px]
-    spare = height - sum(tall) - len(px) * C.API_PAINT_LABEL_SPACE
+    spare = height - sum(tall) - len(px) * C.RETOUCH_LABEL_SPACE
     y = 0
     for row, row_height in zip(px, tall, strict=True):
-        y += C.API_PAINT_LABEL_SPACE
+        y += C.RETOUCH_LABEL_SPACE
         gap = (width - sum(w for _n, w, _h in row)) // (len(row) + 1)
         x = gap
         for name, w, h in row:
@@ -137,14 +137,14 @@ def _annotate(canvas: np.ndarray, boxes: dict[str, Box]) -> np.ndarray:
 
     image = Image.fromarray(canvas)
     draw = ImageDraw.Draw(image)
-    font = ImageFont.load_default(C.API_PAINT_LABEL_PX)  # Pillow's own: on every machine
-    half = C.API_PAINT_MARK_HALF
+    font = ImageFont.load_default(C.RETOUCH_LABEL_PX)  # Pillow's own: on every machine
+    half = C.RETOUCH_MARK_HALF
     for name, box in boxes.items():
         for x, y in box.marks().tolist():
             draw.rectangle((x - half, y - half, x + half, y + half), fill="white")
             draw.rectangle((x - half, y - half, x, y), fill="black")
             draw.rectangle((x, y, x + half, y + half), fill="black")
-        above = box.y - C.API_PAINT_MARK_OUT - half  # clear of the outline `check` compares
+        above = box.y - C.RETOUCH_MARK_OUT - half  # clear of the outline `check` compares
         draw.text((box.x + box.width // 2, above), name, font=font, fill="white", anchor="mb")
     return np.asarray(image)
 
@@ -162,7 +162,7 @@ def unfold(mesh: PaintMesh, rgb: np.ndarray, joints: np.ndarray, weights: np.nda
     column = {name: i for i, name in enumerate(rig.WEIGHTED)}
     w = np.einsum("nk,nkc->nc", at.bary, weights[at.corners])
     w /= np.maximum(w.sum(axis=1, keepdims=True), 1e-12)
-    panels = [panel for row in C.API_PAINT_ROWS for panel in row]
+    panels = [panel for row in C.RETOUCH_ROWS for panel in row]
     shares = np.stack([w[:, [column[c] for c in cols]].sum(axis=1) for _n, _c, cols in panels], 1)
     part, share = shares.argmax(axis=1), shares.max(axis=1)
 
@@ -171,7 +171,7 @@ def unfold(mesh: PaintMesh, rgb: np.ndarray, joints: np.ndarray, weights: np.nda
         ids = np.flatnonzero(part == i)
         if len(ids):
             line = joints[[rig.JOINT[j] for j in chain]]
-            up = name in C.API_PAINT_UPWARD
+            up = name in C.RETOUCH_UPWARD
             rolls[name] = ids, _unroll(at.points[ids], at.normals[ids], line, up)
     sizes = [
         [
@@ -180,12 +180,12 @@ def unfold(mesh: PaintMesh, rgb: np.ndarray, joints: np.ndarray, weights: np.nda
             if name in rolls
             for roll in [rolls[name][1]]
         ]
-        for row in C.API_PAINT_ROWS
+        for row in C.RETOUCH_ROWS
     ]
     boxes, scale = _layout([row for row in sizes if row])
 
-    width, height = C.API_PAINT_CANVAS
-    canvas = np.full((height, width, 3), C.API_PAINT_GRAY, np.uint8)
+    width, height = C.RETOUCH_CANVAS
+    canvas = np.full((height, width, 3), C.RETOUCH_GRAY, np.uint8)
     figure = np.zeros((height, width), bool)
     xy, trust = np.zeros((len(part), 2)), np.zeros(len(part))
     for name, (ids, roll) in rolls.items():
@@ -197,20 +197,20 @@ def unfold(mesh: PaintMesh, rgb: np.ndarray, joints: np.ndarray, weights: np.nda
         np.maximum.at(outer, (cy, cx), roll.radius)
         depth = maximum_filter(outer, 3)[cy, cx] - roll.radius
         # Only the outer surface is drawn, or what lies under it shows through its pinholes.
-        seen = np.flatnonzero(depth / tall < C.API_PAINT_DEPTH[0])
+        seen = np.flatnonzero(depth / tall < C.RETOUCH_DEPTH[0])
         order = seen[np.argsort(roll.radius[seen], kind="stable")]  # the outermost last
         drawn = np.zeros((box.height, box.width, 3), np.uint8)
         empty = np.ones((box.height, box.width), bool)
         drawn[cy[order], cx[order]], empty[cy[order], cx[order]] = colors[ids[order]], False
         away, near = distance_transform_edt(empty, return_indices=True)
-        covered = away <= C.API_PAINT_FILL
+        covered = away <= C.RETOUCH_FILL
         window = np.s_[box.y : box.y + box.height, box.x : box.x + box.width]
         canvas[window][covered] = drawn[near[0], near[1]][covered]
         figure[window] = covered
         xy[ids] = np.stack([box.x + x, box.y + y], axis=1)
-        trust[ids] = _ramp(roll.facing, C.API_PAINT_FACING) * _ramp(depth / tall, C.API_PAINT_DEPTH)
-    hand = _ramp(w[:, [column[c] for c in C.API_PAINT_HANDS]].sum(axis=1), C.API_PAINT_HAND)
-    own = _ramp(share, C.API_PAINT_SHARE)
+        trust[ids] = _ramp(roll.facing, C.RETOUCH_FACING) * _ramp(depth / tall, C.RETOUCH_DEPTH)
+    hand = _ramp(w[:, [column[c] for c in C.RETOUCH_HANDS]].sum(axis=1), C.RETOUCH_HAND)
+    own = _ramp(share, C.RETOUCH_SHARE)
     canvas = _annotate(canvas, boxes)
     return Unfold(canvas, figure, boxes, rgb, at, xy, trust * (1 - hand), own, hand)
 
@@ -236,7 +236,7 @@ def _outline_match(sent: Unfold, answer: np.ndarray, box: Box) -> float:
     share of pixels both images fill among those either does."""
     from scipy.ndimage import distance_transform_edt
 
-    band = C.API_PAINT_EDGE_BAND
+    band = C.RETOUCH_EDGE_BAND
     rows = slice(box.y - band, box.y + box.height + band)
     window = rows, slice(box.x - band, box.x + box.width + band)
     inside = sent.figure[window]
@@ -246,10 +246,10 @@ def _outline_match(sent: Unfold, answer: np.ndarray, box: Box) -> float:
     filled = []
     for image in (sent.canvas, answer):
         view = image[window].astype(float)
-        gray = np.median(view[~inside], axis=0) if (~inside).any() else C.API_PAINT_GRAY
-        filled.append(np.abs(view - gray).max(axis=2) > C.API_PAINT_EDGE_CONTRAST)
+        gray = np.median(view[~inside], axis=0) if (~inside).any() else C.RETOUCH_GRAY
+        filled.append(np.abs(view - gray).max(axis=2) > C.RETOUCH_EDGE_CONTRAST)
     # The marks sit in the band's corners and are checked on their own.
-    half = C.API_PAINT_MARK_HALF + 2
+    half = C.RETOUCH_MARK_HALF + 2
     for x, y in (box.marks() - [box.x - band, box.y - band]).tolist():
         near[max(y - half, 0) : y + half + 1, max(x - half, 0) : x + half + 1] = False
     either = ((filled[0] | filled[1]) & near).sum()
@@ -262,14 +262,14 @@ def check(sent: Unfold, answer: np.ndarray) -> float:
     from PIL import Image
 
     height, width = answer.shape[:2]
-    canvas_width, canvas_height = C.API_PAINT_CANVAS
-    if abs(width / height * canvas_height / canvas_width - 1) > C.API_PAINT_ASPECT_TOLERANCE:
+    canvas_width, canvas_height = C.RETOUCH_CANVAS
+    if abs(width / height * canvas_height / canvas_width - 1) > C.RETOUCH_ASPECT_TOLERANCE:
         raise JobError(WRONG_SHAPE.format(width=width, height=height))
-    if (width, height) != C.API_PAINT_CANVAS:
-        image = Image.fromarray(answer).resize(C.API_PAINT_CANVAS, Image.Resampling.LANCZOS)
+    if (width, height) != C.RETOUCH_CANVAS:
+        image = Image.fromarray(answer).resize(C.RETOUCH_CANVAS, Image.Resampling.LANCZOS)
         answer = np.asarray(image)
     before, after = (image.astype(float).mean(axis=2) for image in (sent.canvas, answer))
-    half, search = C.API_PAINT_MARK_HALF + 3, C.API_PAINT_MARK_SEARCH
+    half, search = C.RETOUCH_MARK_HALF + 3, C.RETOUCH_MARK_SEARCH
     after = np.pad(after, search, mode="edge")
     largest = 0.0
     for name, box in sent.boxes.items():
@@ -278,12 +278,12 @@ def check(sent: Unfold, answer: np.ndarray) -> float:
             reach = half + 2 * search
             area = after[y - half : y + reach + 1, x - half : x + reach + 1]
             score, shift = _best_match(mark, area)
-            if score < C.API_PAINT_MARK_SCORE:
+            if score < C.RETOUCH_MARK_SCORE:
                 raise JobError(MARK_LOST.format(name=name))
-            if shift > C.API_PAINT_MARK_SHIFT:
+            if shift > C.RETOUCH_MARK_SHIFT:
                 raise JobError(MARK_MOVED.format(name=name, shift=shift))
             largest = max(largest, shift)
-        if _outline_match(sent, answer, box) < C.API_PAINT_EDGE_MATCH:
+        if _outline_match(sent, answer, box) < C.RETOUCH_EDGE_MATCH:
             raise JobError(OUTLINE_MOVED.format(name=name))
     return largest
 
@@ -293,7 +293,7 @@ def _sample(image: np.ndarray, xy: np.ndarray) -> np.ndarray:
     from scipy.ndimage import map_coordinates
 
     size = np.array(image.shape[1::-1])
-    x, y = ((xy + 0.5) * size / C.API_PAINT_CANVAS - 0.5).T
+    x, y = ((xy + 0.5) * size / C.RETOUCH_CANVAS - 0.5).T
     channels = [
         map_coordinates(image[..., c].astype(np.float32), [y, x], order=1, mode="nearest")
         for c in range(3)
@@ -307,12 +307,12 @@ def _tone(sent: Unfold, change: np.ndarray, sure: np.ndarray, wanted: np.ndarray
     from scipy.spatial import cKDTree
 
     tall = float(np.ptp(sent.at.points[:, 1]))
-    where = np.hstack([sent.at.points / tall, sent.at.normals * C.API_PAINT_TONE_TURN])
-    sure = sure[:: len(sure) // C.API_PAINT_TONE_SAMPLES + 1]
-    k = min(C.API_PAINT_TONE_NEIGHBORS, len(sure))
+    where = np.hstack([sent.at.points / tall, sent.at.normals * C.RETOUCH_TONE_TURN])
+    sure = sure[:: len(sure) // C.RETOUCH_TONE_SAMPLES + 1]
+    k = min(C.RETOUCH_TONE_NEIGHBORS, len(sure))
     dist, near = cKDTree(where[sure]).query(where[wanted], k=k, workers=-1)
     dist, near = dist.reshape(len(wanted), k), near.reshape(len(wanted), k)
-    fade = np.exp(-dist[:, :1] / C.API_PAINT_TONE_REACH)
+    fade = np.exp(-dist[:, :1] / C.RETOUCH_TONE_REACH)
     return fade * np.median(change[sure][near], axis=1)
 
 
@@ -334,11 +334,11 @@ def wrap(sent: Unfold, answer: np.ndarray) -> np.ndarray:
     new = _sample(answer, sent.xy)
     kept = old.copy()
     trust = sent.trust * sent.own
-    sure, rest = np.flatnonzero(trust >= C.API_PAINT_SURE), np.flatnonzero(trust < 1)
+    sure, rest = np.flatnonzero(trust >= C.RETOUCH_SURE), np.flatnonzero(trust < 1)
     if len(sure) and len(rest):
         tone = _tone(sent, new - _sample(sent.canvas, sent.xy), sure, rest)
         kept[rest] += tone * (1 - sent.hand[rest, None])
-    same = _ramp(_hue_change(kept, new), C.API_PAINT_MATERIAL)
+    same = _ramp(_hue_change(kept, new), C.RETOUCH_MATERIAL)
     trust = sent.trust * (sent.own + (1 - sent.own) * same)
     colors = kept + trust[:, None] * (new - kept)
     filled = np.zeros(size * size, bool)

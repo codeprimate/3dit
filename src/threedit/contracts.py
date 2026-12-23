@@ -46,8 +46,8 @@ class Options:
     as_kind: SceneKind | None = None  # --as: skip detection
     size: BodySize = C.BODY_SIZE_DEFAULT  # --size: a glb body's faces and atlas
     repaint: bool = False  # --repaint: a sheet colored from generated views, not its panels
-    repaint_api: bool = False  # --repaint-api: a sheet's paint repaired by a hosted model
-    repaint_api_model: str = C.API_PAINT_MODEL
+    retouch: bool = False  # --retouch: a sheet's paint repaired by a hosted model
+    retouch_model: str = C.RETOUCH_MODEL
 
 
 @dataclass(frozen=True)
@@ -297,7 +297,7 @@ class Repaired:
     generation_id: str | None  # the service's name for the request, for its support
 
 
-class ApiRepainter(Protocol):
+class Retoucher(Protocol):
     def ready(self) -> None:
         """Raise JobError when a request could not work: no key, or an unfit model. Free."""
         ...

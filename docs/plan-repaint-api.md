@@ -1,5 +1,7 @@
 # Implementation TODO: `--repaint-api`, a sheet's paint repaired by a hosted image model
 
+> Superseded in 0.3.0: the flag is now `--retouch`, and it stacks on `--repaint`. See [architecture](architecture.md). This document records 0.2.0.
+
 ## Specification Reference
 **Source Document**: [docs/spec-repaint-api.md](spec-repaint-api.md)
 *Load the specification alongside this plan during execution. It holds the requirements, the error table, the reuse table, the prompt and the experiment's numbers.*

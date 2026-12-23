@@ -124,11 +124,11 @@ def _basisu() -> Check:
 
 
 def _api_key() -> Check:
-    """Only --repaint-api uses the key: absent is information. Its value is never shown."""
-    from threedit.repaint_api import has_key
+    """Only --retouch uses the key: absent is information. Its value is never shown."""
+    from threedit.retouch import has_key
 
-    detail = "set" if has_key() else "not set; only --repaint-api needs it"
-    return Check("api_key", True, f"{C.API_PAINT_KEY_VAR} {detail}", info=True)
+    detail = "set" if has_key() else "not set; only --retouch needs it"
+    return Check("api_key", True, f"{C.RETOUCH_KEY_VAR} {detail}", info=True)
 
 
 def _model(cache: ModelCache) -> Check:

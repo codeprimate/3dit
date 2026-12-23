@@ -143,9 +143,14 @@ def test_the_mesh_key_follows_the_image_and_the_shape_model(monkeypatch):
     assert atlas.mesh_key("a" * 64) != key
 
 
-def test_an_api_paints_tag_names_its_model():
-    """Guards a paid paint taken for another model's, or a repaint called a paid one."""
-    tag = atlas.api_tag("google/gemini-x:free")
-    assert atlas.painted_by(tag) == "gemini-x:free"
-    assert atlas.api_tag("google/gemini-y") != tag
-    assert atlas.painted_by(C.PAINT_REPAINT) is None and atlas.painted_by(C.PAINT_PANELS) is None
+def test_a_retouchs_tag_names_its_model_and_the_paint_it_began_from():
+    """Guards a paid paint taken for another model's, for a plain repaint, or lost since 0.2.0."""
+    tag = atlas.retouch_tag("google/gemini-x:free", C.PAINT_REPAINT)
+    assert atlas.retouched_by(tag) == "gemini-x:free"
+    assert atlas.retouch_parts(tag)[1] == C.PAINT_REPAINT
+    assert atlas.retouch_tag("google/gemini-y", C.PAINT_REPAINT) != tag
+    for other in (C.PAINT_REPAINT, C.PAINT_PANELS):
+        assert atlas.retouched_by(other) is None
+    old = "repaint-api/google/gemini-nano-banana-3/1"  # as 0.2.0 wrote it
+    assert atlas.retouched_by(old) == "gemini-nano-banana-3"
+    assert atlas.retouch_parts(old) == ("google/gemini-nano-banana-3/1", "")

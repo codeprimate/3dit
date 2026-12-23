@@ -1,5 +1,7 @@
 # Feature: `--repaint-api`, a sheet's paint repaired by a hosted image model
 
+> Superseded in 0.3.0: the flag is now `--retouch`, and it stacks on `--repaint`. See [architecture](architecture.md). This document records 0.2.0.
+
 Status: draft, revised with the owner's decisions of 2026-12-22. Backed by five paid answers on one sheet (the cowboy, 2026-12-22), in `tmp/nano-banana-retouch/`.
 
 ## Problem Statement

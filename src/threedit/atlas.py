@@ -50,16 +50,25 @@ def before_path(ply: Path) -> Path:
     return ply.with_suffix(C.BEFORE_SUFFIX)
 
 
-def api_tag(model: str) -> str:
-    """The tag of a paint --repaint-api made with `model`."""
-    return f"{C.API_PAINT_PREFIX}{model}/{C.API_PAINT_VERSION}"
+def retouch_tag(model: str, base: str) -> str:
+    """The tag of a paint --retouch made with `model` from the paint tagged `base`."""
+    return f"{C.RETOUCH_PREFIX}{model}/{C.RETOUCH_VERSION}{C.RETOUCH_ON}{base}"
 
 
-def painted_by(source: str) -> str | None:
-    """The short name of the hosted model in an `api_tag`, or None for any other paint."""
-    if not source.startswith(C.API_PAINT_PREFIX):
+def retouch_parts(source: str) -> tuple[str, str] | None:
+    """(what retouched it: "model/version", the tag of the paint it began from) from a
+    `retouch_tag`, or None for any other paint. The base is "" on a paint from 0.2.0, which
+    did not record one and never began from a repaint."""
+    if not source.startswith(C.RETOUCH_PREFIX):
         return None
-    return source.removeprefix(C.API_PAINT_PREFIX).rpartition("/")[0].rpartition("/")[2]
+    by, _, base = source.removeprefix(C.RETOUCH_PREFIX).partition(C.RETOUCH_ON)
+    return by, base
+
+
+def retouched_by(source: str) -> str | None:
+    """The short name of the hosted model in a `retouch_tag`, or None for any other paint."""
+    parts = retouch_parts(source)
+    return None if parts is None else parts[0].rpartition("/")[0].rpartition("/")[2]
 
 
 def mesh_key(file_sha256: str) -> str:

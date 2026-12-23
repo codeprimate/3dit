@@ -26,7 +26,6 @@ from typing import TYPE_CHECKING, Literal
 from threedit import __version__, doctor, imaging, plan, scene
 from threedit import constants as C
 from threedit.contracts import (
-    ApiRepainter,
     BodySize,
     Classifier,
     FocalEstimate,
@@ -41,6 +40,7 @@ from threedit.contracts import (
     Predictor,
     Renderer,
     Repainter,
+    Retoucher,
     Rig,
     Scene,
     SceneKind,
@@ -113,14 +113,15 @@ Options
   --repaint           sheets only: color the figure from six views a paint model draws
                       of it, not from the panels (slow, a cleanup pass; the first use
                       downloads 6.4 GB). The paint is kept: see the sheet's files
-  --repaint-api       sheets only: have an image model on OpenRouter repair the paint.
+  --retouch           sheets only: have an image model on OpenRouter retouch the paint.
                       Uploads the sheet and its unfolded paint, and costs about $0.08 a
-                      sheet; needs OPENROUTER_API_KEY. The paint is kept and never paid
-                      for twice; the one it began from is saved as NAME.before.paint.png
-  --repaint-api-model ID
-                      the OpenRouter model that repairs it [google/gemini-nano-banana-3]
+                      sheet; needs OPENROUTER_API_KEY. Add --repaint for the cleanest
+                      figure: it is repainted first, then retouched. The paint is kept and
+                      never paid for twice; the one it began from is saved as
+                      NAME.before.paint.png
+  --retouch-model ID  the OpenRouter model that retouches it [google/gemini-nano-banana-3]
   --force             replace existing outputs; a sheet is shaped and painted again (with
-                      --repaint-api, paid for again)
+                      --retouch, paid for again)
 
 A sheet keeps its mesh and its paint beside the output: NAME.mesh.glb and
 NAME.paint.png. A later run reads them and neither shapes nor paints again. Edit
@@ -145,7 +146,7 @@ SheetTool = (
 )
 # (kind, its cache): a kind in C.TOOL_MODELS gets its caches as a tuple, in that order.
 SheetFactory = Callable[[str, ModelCache | tuple[ModelCache, ...]], SheetTool]
-ApiFactory = Callable[[str], ApiRepainter]  # from a model id
+ApiFactory = Callable[[str], Retoucher]  # from a model id
 
 SHEET_MODEL_TEXT = C.SHEET_MODEL_TEXT
 NOT_A_SHEET = "found {n} full-body views; a sheet needs front, side and rear, left to right"
@@ -154,14 +155,11 @@ GLB_NOT_RIGGED = "not rigged ({reason}); -f glb needs a rigged sheet"
 SIZE_NEEDS_GLB = "--size needs -f glb; it sets the model's faces and texture"
 SIZE_UNKNOWN = f"--size must be one of {', '.join(C.BODY_SIZES)}"
 REPAINT_NEEDS_SHEET = "--repaint paints character sheets; drop --as photo or --repaint"
-REPAINT_API_NEEDS_SHEET = "--repaint-api repairs character sheets; drop --as photo or --repaint-api"
-REPAINT_EITHER_OR = "--repaint and --repaint-api are two ways to paint a sheet; drop one"
-REPAINT_API_MODEL_ALONE = "--repaint-api-model needs --repaint-api"
-REPAINT_API_MODEL_ID = "--repaint-api-model must look like maker/model, as on openrouter.ai/models"
-REPAINT_API_PHOTO = "--repaint-api ignored: this image is a photo, not a character sheet"
-REPAINT_API_NO_RIG = (
-    "--repaint-api skipped, nothing sent: the figure could not be rigged ({reason})"
-)
+RETOUCH_NEEDS_SHEET = "--retouch works on character sheets; drop --as photo or --retouch"
+RETOUCH_MODEL_ALONE = "--retouch-model needs --retouch"
+RETOUCH_MODEL_ID = "--retouch-model must look like maker/model, as on openrouter.ai/models"
+RETOUCH_PHOTO = "--retouch ignored: this image is a photo, not a character sheet"
+RETOUCH_NO_RIG = "--retouch skipped, nothing sent: the figure could not be rigged ({reason})"
 BEFORE_IS_YOURS = "{name} is your own paint and this run would replace it; move it, then run again"
 REPAINT_PHOTO = "--repaint ignored: this image is a photo, not a character sheet"
 KTX2_MISSING = "basisu not found: JPEG texture only; brew install basis_universal for KTX2"
@@ -198,8 +196,8 @@ def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
     parser.add_argument("--as", dest="as_kind", default=None)
     parser.add_argument("--size", default=None)
     parser.add_argument("--repaint", action="store_true")
-    parser.add_argument("--repaint-api", action="store_true")
-    parser.add_argument("--repaint-api-model", default=None)
+    parser.add_argument("--retouch", action="store_true")
+    parser.add_argument("--retouch-model", default=None)
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--version", action="store_true")
@@ -235,16 +233,14 @@ def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
         opts["size"] = ns.size.lower()
     if ns.repaint and opts.get("as_kind") == "photo":
         raise UsageError(REPAINT_NEEDS_SHEET)
-    if ns.repaint and ns.repaint_api:
-        raise UsageError(REPAINT_EITHER_OR)
-    if ns.repaint_api and opts.get("as_kind") == "photo":
-        raise UsageError(REPAINT_API_NEEDS_SHEET)
-    if ns.repaint_api_model is not None:
-        if not ns.repaint_api:
-            raise UsageError(REPAINT_API_MODEL_ALONE)
-        if re.fullmatch(C.API_PAINT_MODEL_ID, ns.repaint_api_model) is None:
-            raise UsageError(REPAINT_API_MODEL_ID)
-        opts["repaint_api_model"] = ns.repaint_api_model
+    if ns.retouch and opts.get("as_kind") == "photo":
+        raise UsageError(RETOUCH_NEEDS_SHEET)
+    if ns.retouch_model is not None:
+        if not ns.retouch:
+            raise UsageError(RETOUCH_MODEL_ALONE)
+        if re.fullmatch(C.RETOUCH_MODEL_ID, ns.retouch_model) is None:
+            raise UsageError(RETOUCH_MODEL_ID)
+        opts["retouch_model"] = ns.retouch_model
     return Options(
         inputs=ns.images,
         output=ns.output,
@@ -252,7 +248,7 @@ def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
         force=ns.force,
         verbose=ns.verbose,
         repaint=ns.repaint,
-        repaint_api=ns.repaint_api,
+        retouch=ns.retouch,
         **opts,
     ), None
 
@@ -292,7 +288,7 @@ class _Run:
         self.cache = models["sharp"]
         self.sheet_factory = sheet_factory
         self.api_factory = api_factory
-        self.api: ApiRepainter | None = None
+        self.api: Retoucher | None = None
         self.predictor: Predictor | None = None
         self.renderer: Renderer | None = None
         self.model_error: str | None = None
@@ -473,8 +469,8 @@ class _Run:
             raise JobError(GLB_NEEDS_SHEET + (f" ({self.photo_note})" if self.photo_note else ""))
         if opts.repaint:
             self.rep.warn(name, REPAINT_PHOTO)
-        if opts.repaint_api:
-            self.rep.warn(name, REPAINT_API_PHOTO)
+        if opts.retouch:
+            self.rep.warn(name, RETOUCH_PHOTO)
         the_scene, note = self.scene_for(job, name, img, focal)
         if self.photo_note:
             note += f" · {self.photo_note}"
@@ -488,9 +484,10 @@ class _Run:
         so a page made after a repainted body shows the same figure; --repaint replaces
         a paint from the panels, or one painted at other settings.
 
-        A paint --repaint-api made is paid for: it is kept as a repaint is, and under the
-        flag another model or other settings replace it. A repair starts from an unrepaired
-        paint, `base`: the panels' or the owner's, in place or set aside in `before`."""
+        A paint --retouch made is paid for: it is kept as a repaint is, and under the flag
+        another model or other settings replace it. A retouch starts from an unretouched
+        paint, `base`, in place or set aside in `before`: any of them, or with --repaint
+        only a current repaint or the owner's."""
         from threedit import atlas
 
         opts = self.options
@@ -498,21 +495,33 @@ class _Run:
         before_file = atlas.before_path(job.ply_path)
         if opts.force or atlas.read_key(mesh_file) != atlas.mesh_key(img.sha256):
             return _Saved(False, False)
-        if opts.repaint_api:
-            if atlas.read_source(paint_file) == atlas.api_tag(opts.repaint_api_model):
-                return _Saved(True, True)
+        source = atlas.read_source(paint_file)
+        retouched = atlas.retouch_parts(source or "")
+        # What --repaint asks for is there: a current repaint, or the owner's paint.
+        settled = (C.PAINT_REPAINT, C.PAINT_OWN)
+        if opts.retouch:
+            wanted = atlas.retouch_parts(atlas.retouch_tag(opts.retouch_model, ""))
+            if retouched and wanted and retouched[0] == wanted[0]:
+                if not opts.repaint or retouched[1] in settled:
+                    return _Saved(True, True)
             for path in (paint_file, before_file):
-                if path.is_file() and atlas.read_source(path) in (None, C.PAINT_PANELS):
+                if not path.is_file():
+                    continue
+                tag = atlas.read_source(path) or C.PAINT_OWN
+                usable = tag in settled or (
+                    not opts.repaint
+                    and (tag == C.PAINT_PANELS or tag.startswith(C.PAINT_REPAINT_PREFIX))
+                )
+                if usable:
                     return _Saved(True, True, base=path)
             return _Saved(True, False)
         if not paint_file.is_file():
             return _Saved(True, False)
-        source = atlas.read_source(paint_file)
         if source is None:
             return _Saved(True, True)
         if opts.repaint:
-            return _Saved(True, source == C.PAINT_REPAINT)
-        painted = (C.PAINT_REPAINT_PREFIX, C.API_PAINT_PREFIX)
+            return _Saved(True, (retouched[1] if retouched else source) in settled)
+        painted = (C.PAINT_REPAINT_PREFIX, C.RETOUCH_PREFIX)
         kept = source == C.PAINT_PANELS or source.startswith(painted)
         return _Saved(True, kept)
 
@@ -596,11 +605,11 @@ class _Run:
 
     def repairs(self) -> bool:
         """Whether this Job's sheet needs a request to an image model."""
-        return self.options.repaint_api and (self.saved.base is not None or not self.saved.paint)
+        return self.options.retouch and (self.saved.base is not None or not self.saved.paint)
 
-    def get_api(self) -> ApiRepainter:
+    def get_api(self) -> Retoucher:
         if self.api is None:
-            self.api = self.api_factory(self.options.repaint_api_model)
+            self.api = self.api_factory(self.options.retouch_model)
         return self.api
 
     def paint_id(self) -> str:
@@ -682,8 +691,9 @@ class _Run:
         joints = None if the_rig is None else placed.to_mesh(the_rig.joints.astype(float))
         base = saved.base
         if self.repairs() and joints is None:
-            rep.warn(name, REPAINT_API_NO_RIG.format(reason=why))
-            if saved.mesh and paint_file.is_file():  # nothing better is coming: keep it
+            rep.warn(name, RETOUCH_NO_RIG.format(reason=why))
+            repainted = opts.repaint and painter is not None  # asked for, and still to save
+            if saved.mesh and paint_file.is_file() and not repainted:  # nothing better is coming
                 painter, source = None, atlas.read_source(paint_file) or C.PAINT_OWN
                 the_atlas = atlas.Atlas(made_mesh, atlas.load_paint(paint_file))
                 placed = dataclasses.replace(placed, colors=the_atlas.colors(points, normals))
@@ -707,7 +717,7 @@ class _Run:
             rgb, cost = self.repair(name, img, made_mesh, rgb, joints, pipe)
             if base != before_file:
                 atlas.copy_paint(base, before_file)
-            repaired, source = True, atlas.api_tag(opts.repaint_api_model)
+            repaired, source = True, atlas.retouch_tag(opts.retouch_model, source)
             atlas.save_paint(paint_file, rgb, source)
             the_atlas = atlas.Atlas(made_mesh, rgb)
             placed = dataclasses.replace(placed, colors=the_atlas.colors(points, normals))
@@ -731,8 +741,10 @@ class _Run:
             what = "sheet replaced" if replaced else "sheet"
         if source.startswith(C.PAINT_REPAINT_PREFIX):
             sides = " · repainted"
-        elif by := atlas.painted_by(source):
-            sides = f" · repainted by {by}" + ("" if cost is None else f" · ${cost:.2f}")
+        elif by := atlas.retouched_by(source):
+            on_repaint = C.RETOUCH_ON + C.PAINT_REPAINT_PREFIX in source
+            sides = " · repainted" if on_repaint else ""
+            sides += f" · retouched by {by}" + ("" if cost is None else f" · ${cost:.2f}")
         elif source == C.PAINT_OWN:
             sides = " · your paint"
         elif views is None or painter is None:
@@ -753,7 +765,7 @@ class _Run:
         joints: np.ndarray,
         pipe: Pipeline,
     ) -> tuple[np.ndarray, float | None]:
-        """--repaint-api: the paint `rgb` drawn flat, repaired by the image model to match the
+        """--retouch: the paint `rgb` drawn flat, repaired by the image model to match the
         sheet, and put back on the atlas; and what that cost. Leaves the wrap row started.
         Any failure leaves the files as they were."""
         import numpy as np
@@ -776,7 +788,7 @@ class _Run:
         pipe.start("wrap")
         rep.step(name, "wrapping the answer")
         shift = unfold.check(sent, answer.image)
-        log.debug("%s: repaint-api: marks moved %.1f px at most", name, shift)
+        log.debug("%s: retouch: marks moved %.1f px at most", name, shift)
         return unfold.wrap(sent, answer.image), answer.cost
 
     def shape(self, name: str, views: Views, pipe: Pipeline) -> trimesh.Trimesh:
@@ -1047,7 +1059,7 @@ class _Saved:
 
     mesh: bool = False
     paint: bool = False  # only ever with the mesh: a paint is its mesh's atlas
-    base: Path | None = None  # the paint --repaint-api starts from; None: nothing to repair
+    base: Path | None = None  # the paint --retouch starts from; None: nothing to repair
 
 
 @dataclass(frozen=True)
@@ -1130,10 +1142,10 @@ def _default_sheet_factory(kind: str, cache: ModelCache | tuple[ModelCache, ...]
     return shaper
 
 
-def _default_api_factory(model: str) -> ApiRepainter:
-    from threedit.repaint_api import OpenRouterRepainter
+def _default_api_factory(model: str) -> Retoucher:
+    from threedit.retouch import OpenRouterRetoucher
 
-    return OpenRouterRepainter(model)
+    return OpenRouterRetoucher(model)
 
 
 def _default_mps() -> bool:
@@ -1194,11 +1206,11 @@ def run(
         available = mps_available() if callable(mps_available) else mps_available
         if not available:
             return _environment_error(MPS_MISSING)
-    if options.repaint_api and may_predict:
-        from threedit import repaint_api
+    if options.retouch and may_predict:
+        from threedit import retouch
 
-        if not repaint_api.has_key():
-            return _environment_error(repaint_api.KEY_MISSING)
+        if not retouch.has_key():
+            return _environment_error(retouch.KEY_MISSING)
     if video:
         try:
             ffmpeg = ffmpeg or find_ffmpeg()[0]
