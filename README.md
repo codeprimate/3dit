@@ -86,9 +86,34 @@ One character, head to toe, on a plain background, in this order:
 └──────────────────────────────────────┘
 ```
 
-No sheet of your own yet? Try [this one](examples/abe-lincoln-sheet.png), and see [the model it made](examples/abe-lincoln.glb) with `--repaint --retouch -f glb --size m`.
+No sheet yet? [Make one](#make-a-sheet-from-a-picture), or try [this one](examples/abe-lincoln-sheet.png), and see [the model it made](examples/abe-lincoln.glb) with `--repaint --retouch -f glb --size m`.
 
 Extra drawings, such as a face close-up or a sword, are fine: 3dit ignores them. If your sheet shows both sides, 3dit uses both.
+
+### Make a sheet from a picture
+
+An image model can draw the sheet for you. The Lincoln sheet came from Google's Nano Banana 3 with the prompt below.
+
+1. Attach a picture of your character.
+2. Paste the prompt, and put your character's name in the last line.
+3. Check the result before you use it: four full-body views in the right order, with the two sides facing opposite ways.
+
+<details>
+<summary><b>Show the prompt</b></summary>
+
+```text
+3D MESH REFERENCE SHEET, to be used for modeling a game character. Precision and consistency matter more than drama. Style of a high-end 3D animated feature film.
+
+Character: the character in the attached image. Match the face, hairstyle, hair color, skin tone, build, outfit, colors, materials and accessories. Keep every asymmetric detail, such as a hair parting, badge or pocket, on the character's own correct side in every view. Take only the character from the image: ignore its pose, camera angle, crop, lighting, background and art style. Where the image hides part of the character, such as the back, legs or shoes, complete it plainly to match what is visible. Leave out anything held in the hands. Neutral version of the character's usual expression, mouth closed. Exaggerated, appealing proportions: slightly enlarged head, slim limbs, small hands, while keeping the character's own build recognizable.
+
+Layout: exactly four full-body views of the identical character in one row, in this order from left to right: front view, left side view facing the left edge of the image, right side view facing the right edge of the image, back view. Both side views are true 90-degree profiles. Orthographic projection with no perspective distortion, same scale, heads and feet aligned on the same horizontal lines, clear empty space between views. Neutral A-pose, arms angled away from the torso, fingers slightly spread, legs apart, the whole body in frame.
+
+Lighting: neutral, flat, diffuse ambient light from all directions. No shadows, rim light, color cast or specular glare. Ultra high resolution with crisp edges and detailed skin, hair, fabric and material textures. Transparent background. No floor, text, labels, props or extra characters.
+
+(Abraham Lincoln)
+```
+
+</details>
 
 ### Make the figure
 
