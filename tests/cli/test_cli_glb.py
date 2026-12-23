@@ -27,7 +27,7 @@ def test_glb_meets_the_body_contract(cli):
     """Guards a GLB that Pusherbot rejects: frame, skeleton, rest, caps, weights, marker."""
     r = cli.run(cli.image("hero.png", "sheet_basic.png"), "-f", "glb")
     assert r.code == 0, r.err
-    assert cli.files() == {"hero.png", "hero.ply", "hero.glb"}
+    assert cli.files() == {"hero.png", "hero.mesh.glb", "hero.paint.png", "hero.glb"}
     assert check((cli.work / "hero.glb").read_bytes()) == []
     doc, _binary = parse((cli.work / "hero.glb").read_bytes())
     assert [i["mimeType"] for i in doc["images"]] == ["image/jpeg"]
@@ -93,13 +93,14 @@ def test_glb_plan_shows_the_body_step_by_step(cli, monkeypatch):
     assert "256 px atlas" in block  # the paint row's: the atlas, as this test sets it
 
 
-def test_glb_builds_the_sheet_again_instead_of_reusing_its_ply(cli):
-    """Guards -f glb reusing a .ply, which holds no mesh to export."""
+def test_glb_is_built_from_the_saved_mesh_without_shaping_again(cli):
+    """Guards a body after a page or a scene costing a second shape model run."""
     src = cli.image("hero.png", "sheet_basic.png")
     assert cli.run(src, "-f", "ply").code == 0
     r = cli.run(src, "-f", "glb")
-    assert r.code == 0, r.err
-    assert len(cli.sheet_tools["shape"].calls) == 2
+    assert r.code == 0 and "sheet reused" in r.err, r.err
+    assert len(cli.sheet_tools["shape"].calls) == 1
+    assert check((cli.work / "hero.glb").read_bytes()) == []
 
 
 def test_glb_of_an_unrigged_sheet_fails_naming_the_rig_gate(cli):

@@ -55,9 +55,9 @@ def _rotations(xyzw: np.ndarray) -> np.ndarray:
     return comp.astype("<u4").view(np.uint8).reshape(len(q), 4)
 
 
-def encode(ply: Path) -> bytes:
-    """Read a SHARP/3DGS PLY and return gzipped SPZ v3 bytes."""
-    v = PlyData.read(str(ply))["vertex"]
+def encode(ply: Path | PlyData) -> bytes:
+    """Gzipped SPZ v3 bytes of a SHARP/3DGS PLY: a file, or one held in memory."""
+    v = (ply if isinstance(ply, PlyData) else PlyData.read(str(ply)))["vertex"]
     f = np.float32
 
     def cols(*names: str) -> np.ndarray:

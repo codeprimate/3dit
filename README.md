@@ -35,7 +35,7 @@ This installs a global `3dit` command; this folder is its source. `--editable` m
 3dit [-f FORMAT] [options] IMAGE...
 ```
 
-Each image gets two files beside it: `photo.ply`, the 3D scene, and `photo.<format>`.
+Each photo gets two files beside it: `photo.ply`, the 3D scene, and `photo.<format>`. A character sheet keeps its mesh and its paint instead: see [its files](#a-sheets-mesh-and-paint).
 
 | Format | You get |
 |---|---|
@@ -53,8 +53,8 @@ Each image gets two files beside it: `photo.ply`, the 3D scene, and `photo.<form
 | `--focal MM` | The photo's 35 mm-equivalent focal length. Default: from EXIF, else 50. |
 | `--as sheet\|photo` | Treat every image as a character sheet, or as a photo. Default: 3dit decides. |
 | `--size SIZE` | `-f glb` only: the model's triangles and texture, `s`, `m`, `l`, `xl` or `full`. Default `l`. See [Models for Pusherbot](#models-for-pusherbot). |
-| `--repaint` | Character sheets only: color the figure from six views a paint model draws of it, not from the sheet's panels. One consistent figure from every angle, with less of the panels' fine detail. About 5 minutes more and about 30 GB of memory. |
-| `--force` | Replace outputs that already exist. |
+| `--repaint` | Character sheets only: color the figure from six views a paint model draws of it, not from the sheet's panels. One consistent figure from every angle, with less of the panels' fine detail. The head is painted a second time on its own, so the face gets the detail a whole figure leaves no room for. Slow by design, as a cleanup pass: two passes of 20 steps, about 10 minutes on an M1 Max. The paint is saved and kept. Each new paint is a new draw: delete `NAME.paint.png` to try again. |
+| `--force` | Replace outputs that already exist. A sheet is shaped and painted again. |
 | `--verbose` | Debug logs and full tracebacks. |
 
 How runs behave:
@@ -78,7 +78,7 @@ A character sheet shows one character three times, side by side on a plain backg
 
 From a sheet, [Hunyuan3D-2mv](https://github.com/Tencent-Hunyuan/Hunyuan3D-2) builds the character's shape from the three or four views, then 3dit paints it with the sheet's own colors. The page turns all the way around, and `-f mp4` or `-f webm` is a seamless 360° turntable. `--angle` and `--focal` do not apply.
 
-- **Time:** about 3 minutes per new sheet on an M1 Max, with a progress bar and the time left. The scene is reused after that, like a photo's: a page or video takes seconds.
+- **Time:** about 3 minutes to shape and color a new sheet on an M1 Max, then about a minute to unwrap the mesh and paint its atlas, with a progress bar and the time left. The mesh and paint are saved, so the next page, video or body skips all of that.
 - **First sheet:** downloads 7.4 GB: the shape model (4.9 GB), a view classifier (1.7 GB), a background remover (176 MB), a person detector (202 MB) and landmark model (134 MB) that line the side view's face up with the front's, an upscaler (67 MB) that sharpens the paint, and a pose model (186 MB) that rigs the figure.
 - **Motion:** 3dit rigs the figure when it can. Its page breathes, turns its head toward you, and plays a few poses and motion-capture clips from the Motion section of the panel. A figure it cannot rig (a creature, say) stays still, and `--verbose` says why. Big motions can stretch loose clothing, such as a cape.
 - **Memory:** shaping peaks at 18–34 GB of the Mac's shared memory. 3dit keeps one large model loaded at a time.
@@ -102,7 +102,25 @@ From a sheet, [Hunyuan3D-2mv](https://github.com/Tencent-Hunyuan/Hunyuan3D-2) bu
 - The texture is a JPEG every viewer reads, plus a KTX2 copy (`KHR_texture_basisu`) that takes about a quarter of the GPU memory. The KTX2 needs `basisu`: `brew install basis_universal`. Without it the GLB carries the JPEG alone, and the row says so.
 - Meters, +Y up, facing +Z, the character's left toward +X. Soles on y = 0, the pelvis over the origin, 1.8 m from sole to the top of the head.
 - The rest pose is the sheet's pose, every joint rotation-free. `skins[0].extras.pusherbot` holds each limb's thickness, keyed by the bone's parent joint.
-- Sheets only, and only rigged ones: an unrigged sheet fails and names the check it failed. The `.ply` keeps no mesh, so every `-f glb` run builds the sheet again (about 3 minutes). A `.ply` input is a usage error.
+- Sheets only, and only rigged ones: an unrigged sheet fails and names the check it failed. It is built from the sheet's saved mesh and paint, so a body after a page shapes nothing again. A `.ply` input is a usage error.
+### A sheet's mesh and paint
+
+Every sheet run saves two files beside the output:
+
+| File | Holds |
+|---|---|
+| `hero.mesh.glb` | The shaped mesh with its UV layout. Opens in Blender or any glTF viewer, wearing the paint. |
+| `hero.paint.png` | The paint, as that mesh's texture atlas (2048 px). |
+
+Every color in every output is read from the paint, so the page, the video, the scene and the body always show the same figure.
+
+- **A later run reads both** and neither shapes nor paints again. It still solves the rig, in about 10 seconds.
+- **Edit or replace the paint** and the next output wears it. Any square size works. An image you saved yourself is yours: 3dit never paints over it without `--force`.
+- **Delete the paint** to have it painted again on the same mesh, from the panels or with `--repaint`.
+- **`--repaint`** replaces a paint that came from the panels. A repaint is kept when you leave the flag out, so a page made after a repainted body matches it.
+- **`--force`** shapes and paints again.
+- **A paint is never an input.** `3dit *.png` skips every `.paint.png`.
+
 ## The page
 
 The page starts at the photo's own view and lets you look around within the limits one photo allows: 20° to each side, 10° up or down. A character sheet's page starts at the front and turns all the way around, 30° up or down.
@@ -129,7 +147,7 @@ The SHARP model (2.8 GB) downloads on first use, and the seven sheet models (7.4
 3dit models clear --yes     # delete them
 ```
 
-A photo's `.ply` is 66 MB, whatever the image size; a sheet's is about 38 MB. To clean up an image, delete its files; 3dit keeps nothing else.
+A photo's `.ply` is 66 MB, whatever the image size; a sheet's is about 38 MB, and only `-f ply` writes it. A sheet's mesh is tens of MB and its paint a few. To clean up an image, delete its files; 3dit keeps nothing else.
 
 ## Troubleshooting
 

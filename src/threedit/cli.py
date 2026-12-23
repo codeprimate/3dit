@@ -44,7 +44,6 @@ from threedit.contracts import (
     SceneKind,
     Segmenter,
     ShapePredictor,
-    SideLabel,
     SourceImage,
     Upscaler,
     UsageError,
@@ -69,7 +68,8 @@ if TYPE_CHECKING:
     import numpy as np
     import trimesh
 
-    from threedit.surface import Placed, Registration
+    from threedit.atlas import Atlas
+    from threedit.surface import Painter, Placed
 
 log = logging.getLogger("threedit")
 
@@ -97,8 +97,7 @@ Formats (-f, --format)
   mp4    a looping video, H.264
   webm   a looping video, VP9 (smaller)
   ply    the scene only
-  glb    a rigged sheet as a skinned, textured model for Pusherbot (sheets only;
-         builds the sheet again each run: the mesh is not kept)
+  glb    a rigged sheet as a skinned, textured model for Pusherbot (sheets only)
 
 Options
   -o, --output PATH   file (one image) or folder [beside each image]
@@ -110,9 +109,13 @@ Options
                         s 8k, m 20k: 1024 px      l 40k: 2048 px
                         xl 100k, full 500k: 2048 px, past Pusherbot's 50k cap
   --repaint           sheets only: color the figure from six views a paint model draws
-                      of it, not from the panels (about 5 minutes more, about 30 GB
-                      of memory; the first use downloads 6.4 GB)
-  --force             replace existing outputs
+                      of it, not from the panels (slow, a cleanup pass; the first use
+                      downloads 6.4 GB). The paint is kept: see the sheet's files
+  --force             replace existing outputs; a sheet is shaped and painted again
+
+A sheet keeps its mesh and its paint beside the output: NAME.mesh.glb and
+NAME.paint.png. A later run reads them and neither shapes nor paints again. Edit
+or replace the paint and every output wears it; delete it to paint again.
   --verbose           debug logs and tracebacks
   --version, -h, --help
 
@@ -261,7 +264,8 @@ class _Run:
         self.tools: dict[str, SheetTool] = {}  # sheet models, by registry kind
         self.pipe: Pipeline | None = None  # the current sheet's plan; None for a photo
         self.photo_note = ""  # why an image that looked like a sheet became a photo
-        self.made: _Made | None = None  # the sheet this Job built, for -f glb
+        self.made: _Made | None = None  # the sheet this Job built: its page and body read it
+        self.saved = _Saved()  # what this Job's sheet reuses of its saved mesh and paint
         self.tool_errors: dict[str, str] = {}
         self.written: list[Path] = []  # every output this run wrote, for stdout
 
@@ -369,8 +373,15 @@ class _Run:
         """Run one Job: the scene, then the output. "written" or "skipped"; failure raises."""
         opts, rep, out = self.options, self.rep, job.output_path
         started = time.monotonic()
-        self.pipe, self.photo_note, self.made = None, "", None
-        for path in {out, job.ply_path}:
+        self.pipe, self.photo_note, self.made, self.saved = None, "", None, _Saved()
+        if job.input_path.name.endswith(C.PAINT_SUFFIX):
+            rep.skipped(name, "a sheet's paint, not an image to convert")
+            return "skipped"
+        leftovers = {out, job.ply_path}
+        if not is_scene(job.input_path):
+            leftovers |= {job.ply_path.with_suffix(C.MESH_SUFFIX)}
+            leftovers |= {job.ply_path.with_suffix(C.PAINT_SUFFIX)}
+        for path in leftovers:
             part_path(path).unlink(missing_ok=True)  # from a run that was killed
         if out.exists() and not opts.force:
             rep.skipped(name, f"{out.name} exists · --force replaces it")
@@ -408,26 +419,20 @@ class _Run:
         return "written"
 
     def sheet_or_photo(self, job: Job, name: str, img: SourceImage) -> tuple[Scene, str, SceneKind]:
-        """Route one image: reuse a scene whose key matches, else detect a sheet, else a photo."""
+        """Route one image: a sheet whose mesh is saved beside it, else detect a sheet, else
+        a photo (reusing a scene whose key matches)."""
         opts = self.options
         focal = imaging.resolve_focal(img.exif, opts.focal_35mm)
-        existing = scene.read_key(job.ply_path)
-        # -f glb needs the mesh, which the .ply does not keep: the sheet is built again
-        renew = (opts.format == "ply" and opts.force) or opts.format == "glb"
         if opts.as_kind != "photo":
-            key = scene.sheet_key(img.sha256, paint=self.paint_id())
-            if existing == key and not renew:
-                try:
-                    return scene.load_scene(job.ply_path), "sheet reused", "sheet"
-                except Exception:  # noqa: BLE001 - any unreadable PLY is replaced
-                    self.rep.warn(name, f"{job.ply_path.name} unreadable; building it again")
+            self.saved = saved = self.saved_for(job, img)
+            if saved.mesh and saved.paint:  # nothing to shape or paint: the panels stay unread
+                return (*self.sheet_for(job, name, img, None, 0), "sheet")
+            existing = scene.read_key(job.ply_path)
             photo_reusable = existing == scene.scene_key(img.sha256, focal.f_35mm)
-            if opts.as_kind == "sheet" or not photo_reusable:
+            if saved.mesh or opts.as_kind == "sheet" or not photo_reusable:
                 found = self.find_views(name, img)
                 if found is not None:
-                    views, extras = found
-                    made = self.sheet_for(job, name, views, extras, existing, img.sha256)
-                    return (*made, "sheet")
+                    return (*self.sheet_for(job, name, img, *found), "sheet")
         if opts.format == "glb":
             raise JobError(GLB_NEEDS_SHEET + (f" ({self.photo_note})" if self.photo_note else ""))
         if opts.repaint:
@@ -437,6 +442,29 @@ class _Run:
             note += f" · {self.photo_note}"
         return the_scene, note, "photo"
 
+    def saved_for(self, job: Job, img: SourceImage) -> _Saved:
+        """Which of a sheet's saved mesh and paint this run reuses.
+
+        --force reuses neither, and a new mesh takes a new paint. A paint with no tag is
+        the owner's own and always stands. A repaint is kept when the flag is left out,
+        so a page made after a repainted body shows the same figure; --repaint replaces
+        a paint from the panels, or one painted at other settings."""
+        from threedit import atlas
+
+        opts = self.options
+        mesh_file, paint_file = atlas.mesh_path(job.ply_path), atlas.paint_path(job.ply_path)
+        if opts.force or atlas.read_key(mesh_file) != atlas.mesh_key(img.sha256):
+            return _Saved(False, False)
+        if not paint_file.is_file():
+            return _Saved(True, False)
+        source = atlas.read_source(paint_file)
+        if source is None:
+            return _Saved(True, True)
+        if opts.repaint:
+            return _Saved(True, source == C.PAINT_REPAINT)
+        kept = source == C.PAINT_PANELS or source.startswith(C.PAINT_REPAINT_PREFIX)
+        return _Saved(True, kept)
+
     def find_views(self, name: str, img: SourceImage) -> tuple[Views, int] | None:
         """The sheet's front, side (one or both) and rear views, or None for a photo.
 
@@ -445,7 +473,7 @@ class _Run:
 
         from threedit import landmarks, sheet
 
-        forced = self.options.as_kind == "sheet"
+        forced = self.options.as_kind == "sheet" or self.saved.mesh  # its mesh says it is one
         self.rep.step(name, "looking for a character sheet")
         if not forced and not sheet.looks_like_sheet(img.pixels, img.alpha):
             return None
@@ -501,26 +529,125 @@ class _Run:
         return _output_stages(self.options.format, self.options.size)
 
     def sheet_stages(self) -> list[tuple[str, str, float]]:
-        """The sheet pipeline's stages for this run's format, with typical seconds."""
-        stages = C.SHEET_REPAINT_STAGES if self.options.repaint else C.SHEET_STAGES
-        return [*stages, *self.output_stages()]
+        """This run's rows of the sheet pipeline, with typical seconds: what the saved mesh
+        and paint leave to do, then the output's."""
+        saved = self.saved
+        keys = [] if saved.mesh and saved.paint else ["views"]
+        keys += ["saved_mesh"] if saved.mesh else ["model", "shaping", "surface"]
+        if not saved.paint:
+            keys += ["paint_model", "repaint"] if self.options.repaint else ["upscale"]
+        keys += ["color", "rig"]
+        if not saved.paint:
+            keys += ["atlas"]
+        return [*((key, *C.SHEET_STAGE_ROWS[key]) for key in keys), *self.output_stages()]
 
-    def paint_id(self) -> str | None:
-        """The paint model's id under --repaint: a repainted scene has its own key."""
-        return C.PAINT_MODEL_ID if self.options.repaint else None
+    def paint_id(self) -> str:
+        """The tag of a paint this run makes: the panels', or the paint model's."""
+        return C.PAINT_REPAINT if self.options.repaint else C.PAINT_PANELS
 
     def sheet_for(
-        self, job: Job, name: str, views: Views, extras: int, existing: object, img_sha: str
+        self, job: Job, name: str, img: SourceImage, views: Views | None, extras: int
     ) -> tuple[Scene, str]:
-        """Shape, color and save a sheet's scene. Refuses a foreign PLY without --force."""
-        from threedit import surface, upscale
+        """A sheet's scene, from its mesh and its paint: each read from the file beside the
+        output when `self.saved` says so, else made here and saved there. `views` are the
+        panels, or None when nothing is made. The scene itself is saved only as -f ply.
 
-        if existing is scene.FOREIGN and not self.options.force:
-            raise JobError(
-                f"{job.ply_path.name} exists and was not made by 3dit; move it or use --force"
-            )
-        rep = self.rep
+        Refuses to replace a mesh or a paint that 3dit did not make without --force."""
+        import dataclasses
+
+        from threedit import atlas, surface
+
+        saved, rep, opts = self.saved, self.rep, self.options
+        mesh_file, paint_file = atlas.mesh_path(job.ply_path), atlas.paint_path(job.ply_path)
+        replaced = mesh_file.exists() and not saved.mesh
+        if not opts.force:
+            if not saved.mesh and atlas.read_key(mesh_file) is scene.FOREIGN:
+                raise JobError(
+                    f"{mesh_file.name} exists and was not made by 3dit; move it or use --force"
+                )
+            if not saved.paint and paint_file.is_file() and atlas.read_source(paint_file) is None:
+                raise JobError(
+                    f"{paint_file.name} is your own paint and this run would replace it; "
+                    "move it or use --force"
+                )
         pipe = self.pipe or rep.begin_pipeline(name, "character sheet", self.sheet_stages())
+        self.pipe = pipe  # a sheet read whole from its files never looked for its views
+        uv_mesh = None
+        if saved.mesh:
+            pipe.start("saved_mesh")
+            rep.step(name, "loading mesh")
+            try:
+                uv_mesh = atlas.load_mesh(mesh_file)
+            except Exception as err:  # noqa: BLE001 - any unreadable mesh has the same fix
+                raise JobError(f"{mesh_file.name} is damaged; delete it or use --force") from err
+            mesh, _ = uv_mesh.welded()
+            pipe.done(mesh_file.name)
+        else:
+            mesh = self.shape(name, _panels(views), pipe)
+        points, normals, spacing = surface.sample(mesh, C.SHEET_POINTS)
+        painter, the_atlas, source = None, None, self.paint_id()
+        if saved.paint:
+            if uv_mesh is None:
+                raise RuntimeError("a saved paint is only reused with its mesh")
+            pipe.start("color")
+            source = atlas.read_source(paint_file) or C.PAINT_OWN
+            the_atlas = atlas.Atlas(uv_mesh, atlas.load_paint(paint_file))
+            colors = the_atlas.colors(points, normals)
+            pipe.done(f"from {paint_file.name}")
+        else:
+            painter, how = self.painter_for(name, mesh, _panels(views), points, pipe)
+            colors = painter.colors(points, normals)
+            pipe.done(how)
+            log.debug("%s: side view faces %s", name, painter.side)
+        placed = surface.place(points, normals, colors, spacing)
+        pipe.start("rig")
+        the_rig, why = self.rig_for(name, mesh, placed)
+        pipe.done("rigged" if the_rig is not None else "not rigged")
+        if painter is not None:
+            pipe.start("atlas")
+            rep.step(name, "painting the atlas" if saved.mesh else "unwrapping the mesh")
+            joints = None if the_rig is None else placed.to_mesh(the_rig.joints.astype(float))
+            made_mesh, rgb = atlas.make(mesh, uv_mesh, painter, joints)
+            if uv_mesh is None:
+                atlas.save_mesh(mesh_file, made_mesh, atlas.mesh_key(img.sha256))
+            atlas.save_paint(paint_file, rgb, source)
+            the_atlas = atlas.Atlas(made_mesh, rgb)
+            # Every output reads the paint, so the first run shows what a later one will.
+            placed = dataclasses.replace(placed, colors=the_atlas.colors(points, normals))
+            pipe.done(f"{rgb.shape[0]} px")
+        if the_atlas is None:
+            raise RuntimeError("a sheet reached its outputs with no paint")
+        key = scene.sheet_key(img.sha256, paint=None if source == C.PAINT_PANELS else source)
+        self.made = _Made(mesh, placed, the_rig, why, the_atlas, key)
+        the_scene = surface.to_scene(placed)
+        if opts.format == "ply":
+            rep.step(name, "saving scene")
+            scene.save_scene(the_scene, key, job.ply_path, kind="sheet", rig=the_rig)
+        out = self.output_stages()
+        if out:
+            pipe.start(out[0][0])  # the Job's result row ends the block
+        if saved.mesh and saved.paint:
+            what = "sheet reused"
+        elif saved.mesh:
+            what = "mesh reused"
+        else:
+            what = "sheet replaced" if replaced else "sheet"
+        if source.startswith(C.PAINT_REPAINT_PREFIX):
+            sides = " · repainted"
+        elif source == C.PAINT_OWN:
+            sides = " · your paint"
+        elif views is None or painter is None:
+            sides = ""
+        else:
+            both = views.other_side is not None
+            sides = " · both sides" if both else f" · side faces {painter.side}"
+        ignored = f" · {extras} extra{'s' if extras != 1 else ''} ignored" if extras else ""
+        rigged = " · rigged" if the_rig is not None else ""
+        return the_scene, f"{what}{sides}{rigged}{ignored}"
+
+    def shape(self, name: str, views: Views, pipe: Pipeline) -> trimesh.Trimesh:
+        """The sheet's mesh from the shape model: the pipeline's model, shape and surface rows."""
+        rep = self.rep
         pipe.start("model")
         loaded, present = "shape" in self.tools, self.models["shape"].path.is_file()
         shaper = self.get_tool("shape", name)
@@ -536,53 +663,41 @@ class _Run:
 
         mesh = shaper.predict(views, on_step)  # type: ignore[union-attr]
         pipe.done()
-        both = views.other_side is not None
-        generated = None
+        return mesh
+
+    def painter_for(
+        self, name: str, mesh: trimesh.Trimesh, views: Views, points: np.ndarray, pipe: Pipeline
+    ) -> tuple[Painter, str]:
+        """How this run colors the surface sampled as `points`, and the color row's detail:
+        the panels upscaled, or under --repaint the paint model's views. Leaves the color
+        row started."""
+        from threedit import surface, upscale
+
         if self.options.repaint:
             generated = self.repaint_views(name, mesh, views, pipe)
             pipe.start("color")
-            placed, side, cameras = surface.build(mesh, views, generated)
-            pipe.done("from six painted views")
-        else:
-            pipe.start("upscale")
-            upscaler: Upscaler = self.get_tool("upscale", name)  # type: ignore[assignment]
-            try:
-                sharp_views = upscale.upscale_views(views, upscaler)  # only coloring sees these
-            finally:
-                upscaler.release()
-            pipe.done(f"{upscaler.scale}x")
-            pipe.start("color")
-            placed, side, cameras = surface.build(mesh, sharp_views)
-            pipe.done("from four views" if both else f"side view faces {side}")
-            views = sharp_views
-        log.debug("%s: side view faces %s", name, side)
-        pipe.start("rig")
-        the_rig, why = self.rig_for(name, mesh, placed)
-        self.made = _Made(mesh, placed, the_rig, why, views, side, cameras, generated)
-        the_scene = surface.to_scene(placed)
-        rep.step(name, "saving scene")
-        key = scene.sheet_key(img_sha, paint=self.paint_id())
-        scene.save_scene(the_scene, key, job.ply_path, kind="sheet", rig=the_rig)
-        pipe.done("rigged" if the_rig is not None else "not rigged")
-        out = self.output_stages()
-        if out:
-            pipe.start(out[0][0])  # the Job's result row ends the block
-        what = "sheet replaced" if existing is not None else "sheet"
-        ignored = f" · {extras} extra{'s' if extras != 1 else ''} ignored" if extras else ""
-        rigged = " · rigged" if the_rig is not None else ""
-        sides = "both sides" if both else f"side faces {side}"
-        if generated is not None:
-            sides = "repainted"
-        return the_scene, f"{what} · {sides}{rigged}{ignored}"
+            return surface.painter(points, views, generated), "from the painted views"
+        pipe.start("upscale")
+        upscaler: Upscaler = self.get_tool("upscale", name)  # type: ignore[assignment]
+        try:
+            sharp_views = upscale.upscale_views(views, upscaler)  # only coloring sees these
+        finally:
+            upscaler.release()
+        pipe.done(f"{upscaler.scale}x")
+        pipe.start("color")
+        painter = surface.painter(points, sharp_views)
+        both = views.other_side is not None
+        return painter, "from four views" if both else f"side view faces {painter.side}"
 
     def repaint_views(
         self, name: str, mesh: trimesh.Trimesh, views: Views, pipe: Pipeline
     ) -> GeneratedViews:
-        """--repaint: six views of `mesh` painted to match the sheet's panels, upscaled.
+        """--repaint: views of `mesh` painted to match the sheet's panels, upscaled: six of
+        the whole figure, then six of the head alone when the front panel shows where it ends.
 
         One large model at a time: the shape model leaves before the paint model loads, and
         the paint model leaves before the upscaler does its work."""
-        from threedit import upscale
+        from threedit import repaint, upscale
 
         rep = self.rep
         self.unload_shape()
@@ -594,10 +709,23 @@ class _Run:
         panels = [views.front, views.side, views.rear]
         if views.other_side is not None:
             panels.append(views.other_side)
+        share = repaint.head_share(views.front, views.front_marks)
+        level = None if share is None else repaint.head_level(mesh, share)
+        head = None if level is None else repaint.head_mesh(mesh, level)
+        passes = 1 if head is None else 2
+        if head is None:
+            log.debug("%s: repaint: no head pass, the front view shows no chin and shoulders", name)
+
+        def step(done: int, total: int, before: int = 0) -> None:
+            rep.progress(name, "repainting", before + done, passes * total)
+
         try:
-            made = repainter.views(
-                mesh, panels, lambda done, total: rep.progress(name, "repainting", done, total)
-            )
+            made = repainter.views(mesh, panels, step)
+            if head is not None and share is not None and level is not None:
+                log.debug("%s: repaint: the head is the top %.0f%%", name, 100 * share)
+                crops = [repaint.head_panel(panel, share) for panel in panels]
+                painted = repainter.views(head, crops, lambda d, t: step(d, t, before=t))
+                made = repaint.with_head(made, painted, level)
         finally:
             self.unload_repaint()
         upscaler: Upscaler = self.get_tool("upscale", name)  # type: ignore[assignment]
@@ -670,20 +798,22 @@ class _Run:
                 raise JobError(f"no source image beside {job.ply_path.name}")
             pixels = imaging.load_image(source).pixels
         self.rep.step(name, "writing page")
+        made = self.made
+        if made is not None:  # a sheet built in this Job: its scene is not on disk
+            splats = spz.encode(scene.to_ply(the_scene, made.key, "sheet"))
+            the_rig = made.rig
+        else:
+            splats = spz.encode(job.ply_path)
+            the_rig = scene.read_rig(job.ply_path) if kind == "sheet" else None
         html = page.build(
-            name,
-            page.camera(the_scene, kind),
-            spz.encode(job.ply_path),
-            imaging.preview_jpeg(pixels),
-            kind,
-            scene.read_rig(job.ply_path) if kind == "sheet" else None,
+            name, page.camera(the_scene, kind), splats, imaging.preview_jpeg(pixels), kind, the_rig
         )
         with atomic(job.output_path) as part:
             part.write_text(html, encoding="utf-8")
 
     def write_body(self, job: Job, name: str) -> None:
         """The rigged sheet this Job just built, as Pusherbot's body model."""
-        from threedit import basis, glb, hand, rig, surface
+        from threedit import basis, glb, surface
 
         made = self.made
         if made is None:  # sheet_or_photo builds a sheet or fails for -f glb
@@ -696,28 +826,10 @@ class _Run:
         placed = made.placed
 
         joints = placed.to_mesh(made.rig.joints.astype(float))
-        arms = None
-        if made.generated is None:
-            share = rig.arm_share(made.mesh, joints)
-            arms = hand.arm_regions(made.views, made.side, share)
 
-        def paint(points: np.ndarray, normals: np.ndarray, parts: np.ndarray) -> np.ndarray:
-            if made.generated is not None:  # --repaint: no panels, so no hands or arm regions
-                colors = surface.color_points(points, normals, made.generated, parts=parts)
-                return surface.linear_to_srgb(colors)
-            # The texels are their own points, so the hands are read for them, not the surface's.
-            hands = hand.build(points, made.views, made.side, made.cameras)
-            colors = surface.color_points(
-                points,
-                normals,
-                made.views,
-                made.side,
-                made.cameras,
-                hands=hands,
-                parts=parts,
-                arms=arms,
-            )
-            return surface.linear_to_srgb(colors)
+        def paint(points: np.ndarray, normals: np.ndarray, _parts: np.ndarray) -> np.ndarray:
+            # The body's texels are read from the sheet's paint, as every output's colors are.
+            return surface.linear_to_srgb(made.atlas.colors(points, normals))
 
         def on_paint() -> None:
             pipe.done(body_budget(self.options.size))
@@ -787,18 +899,32 @@ def body_budget(size: BodySize) -> str:
     return f"{size} · {C.BODY_SIZES[size][0] // 1000}k faces"
 
 
+def _panels(views: Views | None) -> Views:
+    """The panels a sheet is shaped or painted from. sheet_or_photo finds them for any
+    sheet that is not read whole from its saved files."""
+    if views is None:
+        raise RuntimeError("a sheet with something to make reached sheet_for without its panels")
+    return views
+
+
+@dataclass(frozen=True)
+class _Saved:
+    """Which of a sheet's saved files a run reuses (see `saved_for`)."""
+
+    mesh: bool = False
+    paint: bool = False  # only ever with the mesh: a paint is its mesh's atlas
+
+
 @dataclass(frozen=True)
 class _Made:
-    """A sheet built in this Job: what -f glb needs beyond the scene."""
+    """A sheet built in this Job: what its outputs need beyond the scene."""
 
     mesh: trimesh.Trimesh
     placed: Placed
     rig: Rig | None
     why: str  # the rig gate's reason when rig is None
-    views: Views  # the panels the scene was colored from, upscaled (as drawn under --repaint)
-    side: SideLabel
-    cameras: dict[str, Registration]
-    generated: GeneratedViews | None = None  # --repaint: the views that color it instead
+    atlas: Atlas  # the paint on its mesh: -f glb's texture is read from it
+    key: str  # the scene's key, for a scene held in memory or saved as -f ply
 
 
 def amount_of(kind: str) -> str:

@@ -31,9 +31,9 @@ Goal: `--repaint` paints a sheet from generated views instead of its panels. Wit
 | top | 0° | 90° |
 | bottom | 180° | −90° |
 
-Orthographic, 512 px, 15 steps, guidance 3.0, seed 0: the port's defaults. The view list is data in `constants.py`, each view with its weight, so a later change to nine views is a constant.
+Orthographic, 512 px, 20 steps, guidance 4.0, a new seed each run, and a second pass of the head alone. The port's defaults are 512 px, 15 steps, 3.0 and seed 0, and 0.1.7 shipped them. The owner raised them on 2026-12-22: `--repaint` is a cleanup pass, so slow is fine. 768 px was tried the same day and dropped: the model drew a second mouth and eye on the cheeks. The head pass replaced it. The view list is data in `constants.py`, each view with its weight, so a later change to nine views is a constant.
 
-The normal and position maps are drawn at 2048 px and downsized to 512 px with Pillow's bicubic filter, as the port does and as the experiment did. A map drawn at 512 px differs from that in 18.5 % of its pixels. The two sizes are separate constants. Each view's alpha is the mesh's coverage at 2048 px, downsized the same way.
+The normal and position maps are drawn at 2048 px and downsized to the view size with Pillow's bicubic filter, as the port does and as the experiment did. A map drawn at 512 px differs from that in 18.5 % of its pixels. The two sizes are separate constants. Each view's alpha is the mesh's coverage at 2048 px, downsized the same way.
 
 The condition maps are rendered from the mesh decimated to 40k faces, as upstream does and as the experiment did. The colors go onto the full surface.
 
@@ -189,7 +189,7 @@ Second-order effects, traced through the code on 2026-12-22. Each either changed
 - **Better color in the game.** The body's material is lit (roughness 0.9, metallic 0). Panel paint is shaded twice there, once by the sheet and once by the game's lights. Albedo is shaded once.
 - **Every `-f glb --repaint` pays the 4 minutes.** The `.ply` keeps no mesh, so `-f glb` already builds the sheet again each time.
 - **Detail matches the atlas.** The figure fills about 380 px of a 512 px view, so 1,500 px after the 4x upscale: about 8 px per cm, the atlas's own density. The upscaler adds sharpness, not information.
-- **Output is deterministic.** The seed is fixed, as for the shape model. MLX's seed is global to MLX and does not touch torch's.
+- **Output varies by run.** Each run draws a new seed and logs it under `--verbose`, so `--force` gives another draw of the figure. MLX's seed is global to MLX and does not touch torch's.
 - **The rig sees different pixels.** RTMPose runs on renders of the colored surface. Cleaner hands and faces should help it, but the gate was tuned on panel paint, so it is an investigation item.
 - **Hand rules fall away.** `hand.build` and `hand.arm_regions` exist because a drawn hand sits off the 3D hand. Generated views have no drawn hand. The part-aware fill still needs `rig.arms_of`.
 - **A flag mismatch rebuilds.** `3dit sheet.png --repaint` then `3dit sheet.png -f mp4` replaces the repainted `.ply` with panel paint, 3 minutes later. This is the price of a flag that always means what it says.

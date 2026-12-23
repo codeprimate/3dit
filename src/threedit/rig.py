@@ -707,15 +707,19 @@ def solve(
     return solve_mesh, weigh(np.asarray(solve_mesh.faces))
 
 
-def skin(mesh: trimesh.Trimesh, joints: np.ndarray, points: np.ndarray) -> Skin:
-    """Per-splat bone weights for the surface `points` (mesh frame), from a simplified mesh."""
+def weights_at(mesh: trimesh.Trimesh, joints: np.ndarray, points: np.ndarray) -> np.ndarray:
+    """(N, columns) bone weights for the surface `points` (mesh frame), from a simplified mesh."""
     from scipy.spatial import cKDTree
 
     solve_mesh, w = solve(mesh, joints, C.RIG_SOLVE_FACES)
     dist, idx = cKDTree(solve_mesh.vertices).query(points, k=C.RIG_BLEND_NEIGHBORS)
     blend = 1.0 / np.maximum(dist, 1e-6)
-    blended = (w[idx] * blend[..., None]).sum(axis=1) / blend.sum(axis=1, keepdims=True)
-    return quantize(blended)
+    return (w[idx] * blend[..., None]).sum(axis=1) / blend.sum(axis=1, keepdims=True)
+
+
+def skin(mesh: trimesh.Trimesh, joints: np.ndarray, points: np.ndarray) -> Skin:
+    """Per-splat bone weights for the surface `points`: `weights_at`, packed."""
+    return quantize(weights_at(mesh, joints, points))
 
 
 def rig_scene(mesh: trimesh.Trimesh, placed: Placed, detect: Detect) -> Rig | GateFailure:

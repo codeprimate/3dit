@@ -260,6 +260,7 @@ class GeneratedView:
     rotation: np.ndarray  # (3, 3) mesh frame to view: x right, y up, larger z nearer the camera
     fit: Fit  # view-space x, y to this image's pixels
     weight: float  # this view's say where several see a point
+    above: float | None = None  # a view of part of the mesh: it colors only points over this Y
 
 
 @dataclass(frozen=True)

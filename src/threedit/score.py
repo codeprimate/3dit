@@ -180,7 +180,7 @@ def check_scene(ply: Path, img: SourceImage) -> None:
         raise JobError(f"{ply.name} is not a character-sheet scene; {run} --as sheet")
     versions = range(1, C.SHEET_PIPELINE_VERSION + 1)
     key = scene.read_key(ply)
-    if key in {scene.sheet_key(img.sha256, v, C.PAINT_MODEL_ID) for v in versions}:
+    if key in {scene.sheet_key(img.sha256, v, C.PAINT_REPAINT) for v in versions}:
         raise JobError(
             f"{ply.name} is repainted, and the score compares colors against the panels; "
             f"run `3dit {img.path.name} -f ply --force` without --repaint first"

@@ -1,5 +1,5 @@
 """Real Hunyuan3D-Paint 2.1 (MLX) from 3dit's own cache. On demand: bin/test sheet (6.4 GB once,
-about 4 minutes, about 30 GB of memory)."""
+about 5 minutes at 512 px and 20 steps)."""
 
 import importlib.util
 from pathlib import Path
@@ -13,7 +13,7 @@ from threedit.models import registry
 
 pytestmark = pytest.mark.sheet
 
-STEPS = 15  # the model's own, with its UniPC scheduler
+STEPS = C.REPAINT_STEPS
 FLAT = {"front": (200, 60, 50), "side": (60, 160, 70), "rear": (50, 70, 190)}
 
 

@@ -77,9 +77,16 @@ def to_meters(vertices: np.ndarray, joints: np.ndarray) -> tuple[float, np.ndarr
 
 
 def unwrap(
-    vertices: np.ndarray, faces: np.ndarray, size: int, dense: np.ndarray, gain: float
+    vertices: np.ndarray,
+    faces: np.ndarray,
+    size: int,
+    dense: np.ndarray,
+    gain: float,
+    brute: bool = C.BODY_TEXTURE_BRUTE_FORCE,
 ) -> tuple[np.ndarray, ...]:
     """xatlas charts packed into one `size` px square: (vertex map, faces, uv in 0..1).
+    `brute` has xatlas try every spot for each chart: a fuller atlas, far slower on a mesh
+    of many charts.
 
     xatlas sizes every chart by its 3D area, so the `dense` faces go in as their own mesh,
     scaled by `gain`: their charts come out `gain` times denser, undistorted. The two parts
@@ -98,7 +105,7 @@ def unwrap(
     pack.resolution = size
     pack.padding = C.BODY_TEXTURE_PAD
     pack.bilinear = True
-    pack.bruteForce = C.BODY_TEXTURE_BRUTE_FORCE
+    pack.bruteForce = brute
     atlas.generate(pack_options=pack)
     if atlas.atlas_count != 1:
         raise RuntimeError(f"xatlas made {atlas.atlas_count} atlases; expected one")
@@ -386,12 +393,17 @@ def pack(body: Body, ktx2: bytes | None = None) -> bytes:
             {"magFilter": LINEAR, "minFilter": LINEAR_MIPMAP_LINEAR, "wrapS": CLAMP, "wrapT": CLAMP}
         ],
         "images": images,
-        "accessors": buf.accessors,
-        "bufferViews": buf.views,
-        "buffers": [{"byteLength": len(buf.data) + (-len(buf.data) % 4)}],
     }
     if ktx2 is not None:
         doc["extensionsUsed"] = ["KHR_texture_basisu"]
+    return container(doc, buf)
+
+
+def container(doc: dict, buf: _Buffer) -> bytes:
+    """A GLB file: the glTF document and its one binary chunk. `doc` gets the buffer's
+    accessors, views and length."""
+    doc["accessors"], doc["bufferViews"] = buf.accessors, buf.views
+    doc["buffers"] = [{"byteLength": len(buf.data) + (-len(buf.data) % 4)}]
     text = json.dumps(doc, separators=(",", ":")).encode()
     text += b" " * (-len(text) % 4)
     binary = bytes(buf.data) + b"\0" * (-len(buf.data) % 4)

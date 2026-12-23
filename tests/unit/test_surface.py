@@ -304,3 +304,36 @@ def test_a_point_no_generated_view_sees_takes_its_own_parts_color(box):
     back = _middle_of(points, normals, (0, 0, -1))
     assert np.allclose(colors[back & (points[:, 0] < -0.05)], (1, 0, 0), atol=0.02)
     assert np.allclose(colors[back & (points[:, 0] > 0.05)], (0, 0, 1), atol=0.02)
+
+
+def test_a_zoomed_view_of_part_of_the_surface_owns_what_it_sees(box):
+    """Guards the head pass: a view of the top alone must color the top and nothing below it."""
+    points, normals = box
+    red, blue = (200, 30, 30), (30, 30, 200)
+    # The zoomed view frames only the box's upper half: twice the scale, centered on y = 0.25.
+    px, scale = BOX_PX, 2 * BOX_SCALE
+    rgba = np.zeros((px, px, 4), np.uint8)
+    half = int(scale * 0.25)
+    rgba[px // 2 - half : px // 2 + half, :, :] = (*blue, 255)
+    fit = surface.Fit(scale, (0.0, 0.25), ((px - 1) / 2, (px - 1) / 2))
+    zoomed = GeneratedView("head front", rgba, np.array(BOX_CAMERAS["front"], float), fit, 100.0)
+    made = GeneratedViews((_box_view("front", red), zoomed))
+    colors = surface.linear_to_srgb(surface.color_points(points, normals, made)) * 255
+    front = _middle_of(points, normals, [0, 0, 1])
+    upper, lower = front & (points[:, 1] > 0.15), front & (points[:, 1] < -0.1)
+    assert np.abs(colors[upper].mean(axis=0) - blue).max() < 25
+    assert np.abs(colors[lower] - red).max() < 3
+
+
+def test_a_view_of_the_head_colors_nothing_below_its_cut(box):
+    """Guards the head's view from below painting skin on the undersides of the body."""
+    points, normals = box
+    red, blue = (200, 30, 30), (30, 30, 200)
+    under = dataclasses.replace(_box_view("bottom", blue, weight=100.0), above=0.25)
+    made = GeneratedViews((_box_view("bottom", red), under))
+    colors = surface.linear_to_srgb(surface.color_points(points, normals, made)) * 255
+    bottom = _middle_of(points, normals, [0, -1, 0])
+    assert bottom.sum() > 100 and np.abs(colors[bottom] - red).max() < 3
+    free = GeneratedViews((_box_view("bottom", red), dataclasses.replace(under, above=None)))
+    colors = surface.linear_to_srgb(surface.color_points(points, normals, free)) * 255
+    assert np.abs(colors[bottom].mean(axis=0) - blue).max() < 25  # the guard is what held it

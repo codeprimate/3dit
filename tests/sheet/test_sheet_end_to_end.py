@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 from threedit.paths import models_dir
-from threedit.scene import read_kind
 
 pytestmark = pytest.mark.sheet
 
@@ -40,8 +39,9 @@ def test_sheet_writes_only_its_outputs(tmp_path):
         )  # fmt: skip
         assert run.returncode == 0, run.stderr
         assert "sheet" in run.stderr
-    assert {p.name for p in work.iterdir()} == {"hero.png", "hero.ply", "hero.html", "hero.mp4"}
-    assert read_kind(work / "hero.ply") == "sheet"
+    made = {"hero.mesh.glb", "hero.paint.png", "hero.html", "hero.mp4"}
+    assert {p.name for p in work.iterdir()} == {"hero.png", *made}
+    assert "sheet reused" in run.stderr  # the video read the page's mesh and paint
     leftovers = [p for root in (home, tmp, cache) for p in _files(root)]
     assert not [p for p in leftovers if p.suffix in {".png", ".ply", ".npz", ".glb", ".obj"}]
     names = {part for p in leftovers for part in p.parts}

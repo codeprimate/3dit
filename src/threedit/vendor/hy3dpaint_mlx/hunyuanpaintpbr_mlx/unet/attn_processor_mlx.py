@@ -1,3 +1,4 @@
+# Modified by 3dit (2026-12-22) from dgrauet/Hunyuan3D-2.1-mlx@13c70e4: attention runs in chunks of query rows when its weights would pass ATTENTION_CHUNK_BYTES (`chunked_attention`), so a 768 px run fits Metal's largest buffer.
 """MLX attention processors for the HunyuanPaintPBR UNet.
 
 Port of ``hunyuanpaintpbr/unet/attn_processor.py``: the same classes,
@@ -439,6 +440,33 @@ class RotaryEmbedding:
 
 
 # Core attention processing logic (eliminating major duplication)
+# 3dit: the attention weights are one [batch, heads, queries, keys] buffer. At
+# 768 px and three references that is 46 GB, past Metal's largest buffer.
+# Each query row attends on its own, so rows are taken a chunk at a time and
+# every chunk is evaluated before the next: the result is the same.
+ATTENTION_CHUNK_BYTES = 4 << 30
+
+
+def chunked_attention(query, key, value, scale, mask=None, chunk_bytes=ATTENTION_CHUNK_BYTES):
+    """``mx.fast.scaled_dot_product_attention``, its weights held to ``chunk_bytes`` at a time."""
+    rows, keys = query.shape[-2], key.shape[-2]
+    row_bytes = query.size // (rows * query.shape[-1]) * keys * query.dtype.size
+    step = max(1, chunk_bytes // row_bytes)
+    if step >= rows:
+        return mx.fast.scaled_dot_product_attention(query, key, value, scale=scale, mask=mask)
+    out = []
+    for start in range(0, rows, step):
+        part = mask
+        if mask is not None and mask.ndim >= 2 and mask.shape[-2] == rows:
+            part = mask[..., start : start + step, :]
+        chunk = mx.fast.scaled_dot_product_attention(
+            query[..., start : start + step, :], key, value, scale=scale, mask=part
+        )
+        mx.eval(chunk)
+        out.append(chunk)
+    return mx.concatenate(out, axis=-2)
+
+
 class AttnCore:
     """
     Core attention processing logic shared across processors.
@@ -518,9 +546,8 @@ class AttnCore:
 
         # Compute attention
         # MLX: the scale is explicit; it is torch's default, 1 / sqrt(head_dim).
-        hidden_states = mx.fast.scaled_dot_product_attention(
-            query, key, value, scale=query.shape[-1] ** -0.5, mask=attention_mask
-        )
+        # 3dit: in chunks of query rows when the weights are large.
+        hidden_states = chunked_attention(query, key, value, query.shape[-1] ** -0.5, attention_mask)
 
         return hidden_states, residual, input_ndim, shape_info, batch_size, attn.heads, head_dim
 

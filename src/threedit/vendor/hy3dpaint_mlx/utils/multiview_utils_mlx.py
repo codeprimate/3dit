@@ -1,4 +1,4 @@
-# Modified by 3dit (2026-12-22) from dgrauet/Hunyuan3D-2.1-mlx@13c70e4: takes the three local weight files, the mode and the view size as arguments (no config object, OmegaConf or hub lookup); passes every reference to the pipeline; on_step callback; package-relative imports.
+# Modified by 3dit (2026-12-22) from dgrauet/Hunyuan3D-2.1-mlx@13c70e4: takes the three local weight files, the mode and the view size as arguments (no config object, OmegaConf or hub lookup); passes every reference to the pipeline; on_step callback; the seed, step count and guidance scale are arguments; package-relative imports.
 """MLX multiview diffusion wrapper for the Hunyuan3D texture pipeline.
 
 Port of ``multiview_utils.py``: the same class, methods and statements, with
@@ -54,8 +54,21 @@ class multiviewDiffusionNetMLX:
         mx.random.seed(seed)
         os.environ["PL_GLOBAL_SEED"] = str(seed)
 
-    # 3dit: on_step(done, total) is called after each denoising step.
-    def __call__(self, images, conditions, prompt=None, custom_view_size=None, resize_input=False, on_step=None):
+    # 3dit: on_step(done, total) is called after each denoising step. seed,
+    # steps and guidance replace the reference's fixed 0, per-scheduler count
+    # (None keeps it) and 3.0.
+    def __call__(
+        self,
+        images,
+        conditions,
+        prompt=None,
+        custom_view_size=None,
+        resize_input=False,
+        on_step=None,
+        seed=0,
+        steps=None,
+        guidance=3.0,
+    ):
         pils = self.forward_one(
             images,
             conditions,
@@ -63,13 +76,25 @@ class multiviewDiffusionNetMLX:
             custom_view_size=custom_view_size,
             resize_input=resize_input,
             on_step=on_step,
+            seed=seed,
+            steps=steps,
+            guidance=guidance,
         )
         return pils
 
     def forward_one(
-        self, input_images, control_images, prompt=None, custom_view_size=None, resize_input=False, on_step=None
+        self,
+        input_images,
+        control_images,
+        prompt=None,
+        custom_view_size=None,
+        resize_input=False,
+        on_step=None,
+        seed=0,
+        steps=None,
+        guidance=3.0,
     ):
-        self.seed_everything(0)
+        self.seed_everything(seed)
         custom_view_size = custom_view_size if custom_view_size is not None else self.pipeline.view_size
         if not isinstance(input_images, List):
             input_images = [input_images]
@@ -84,7 +109,7 @@ class multiviewDiffusionNetMLX:
             if control_images[i].mode == "L":
                 control_images[i] = control_images[i].point(lambda x: 255 if x > 1 else 0, mode="1")
         # MLX: the generator is a PRNG key.
-        kwargs = dict(generator=mx.random.key(0))
+        kwargs = dict(generator=mx.random.key(seed))
 
         num_view = len(control_images) // 2
         normal_image = [[control_images[i] for i in range(num_view)]]
@@ -110,6 +135,8 @@ class multiviewDiffusionNetMLX:
         }
 
         num_inference_steps = infer_steps_dict[self.pipeline.scheduler.__class__.__name__.removesuffix("MLX")]
+        if steps is not None:  # 3dit
+            num_inference_steps = steps
         if on_step is not None:
 
             def report_step(_pipeline, step, _timestep, _callback_kwargs):
@@ -125,7 +152,7 @@ class multiviewDiffusionNetMLX:
             num_inference_steps=num_inference_steps,
             prompt=prompt,
             sync_condition=sync_condition,
-            guidance_scale=3.0,
+            guidance_scale=guidance,
             **kwargs,
         ).images
 

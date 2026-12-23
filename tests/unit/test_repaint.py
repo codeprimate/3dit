@@ -15,7 +15,7 @@ from threedit.models import ModelCache
 
 gpu = pytest.mark.gpu
 PX = C.REPAINT_VIEW_PX
-SAMPLES = 600_000
+SAMPLES = 3 * PX * PX  # surface points: enough per pixel that few covered pixels go unhit
 # Shares of the camera check: a projected surface point off the renderer's coverage, and a
 # fully covered pixel no point reached. An exact camera measures 0 and about 0.001.
 MAX_OUTSIDE = 0.005
@@ -30,11 +30,13 @@ class StubNet:
         self.blank, self.error = blank, error
         self.references: list[Image.Image] = []
         self.map_sizes: set[tuple[int, int]] = set()
+        self.settings: list[dict] = []
 
     def __call__(self, references, conditions, on_step=None, **_settings):
         if self.error is not None:
             raise self.error
         self.references = references
+        self.settings.append(_settings)
         self.map_sizes = {image.size for image in conditions}
         positions = conditions[len(conditions) // 2 :]
         views = [image.resize((PX, PX)) for image in positions]
@@ -114,6 +116,20 @@ def test_map_mesh_simplifies_only_a_mesh_over_the_limit():
     assert repaint.map_mesh(small) is small
     assert len(large.faces) > C.REPAINT_MAP_FACES
     assert len(repaint.map_mesh(large).faces) <= C.REPAINT_MAP_FACES
+
+
+@gpu
+def test_each_paint_draws_a_new_seed_at_the_set_steps_and_guidance(tmp_path):
+    """A fixed seed would repeat a bad draw on every run; dropped settings fall to the port's."""
+    net = StubNet()
+    repainter = _repainter(tmp_path, net)
+    for _ in range(2):
+        repainter.views(_tripod(), [_panel(40, 100)])
+    first, second = net.settings
+    assert first["seed"] != second["seed"]
+    assert 0 <= first["seed"] < 2**C.REPAINT_SEED_BITS
+    assert (first["steps"], first["guidance"]) == (C.REPAINT_STEPS, C.REPAINT_GUIDANCE)
+    assert first["custom_view_size"] == C.REPAINT_VIEW_PX
 
 
 @gpu
@@ -226,3 +242,77 @@ def test_points_colored_from_position_maps_take_their_own_position(tmp_path):
     # a corner, or seen at a slant) lean on their neighbors and sit a little off.
     assert np.median(off) < 1 / 255
     assert (off < 3 / 255).mean() > 0.85
+
+
+# --- the head pass ---------------------------------------------------------------------
+
+
+def _figure_panel(height=200, width=80, top=20):
+    """A panel whose figure covers rows `top` to the last, 20 px wide above row 80."""
+    panel = np.zeros((height, width, 4), np.uint8)
+    panel[top:, :, 3] = 255
+    panel[top:80, : width // 2 - 10, 3] = 0
+    panel[top:80, width // 2 + 10 :, 3] = 0
+    return panel
+
+
+def _marks(chin_y, shoulder_y, score=0.9):
+    from threedit.contracts import Landmarks
+
+    points = np.zeros((133, 2))
+    points[repaint.CHIN, 1] = chin_y
+    points[list(repaint.SHOULDERS), 1] = shoulder_y
+    return Landmarks(points, np.full(133, score))
+
+
+def test_the_head_ends_between_the_chin_and_the_shoulders():
+    """Guards a head pass that cuts through the face, or takes the chest with it."""
+    panel = _figure_panel()  # the figure covers rows 20 to 199
+    share = repaint.head_share(panel, _marks(chin_y=60, shoulder_y=80))
+    assert share == pytest.approx((70 - 20) / 179)
+
+
+def test_no_head_pass_without_a_chin_and_shoulders_to_go_by():
+    """Guards a head cut placed by landmarks the model did not find."""
+    panel = _figure_panel()
+    assert repaint.head_share(panel, None) is None
+    assert repaint.head_share(panel, _marks(60, 80, score=0.1)) is None
+    assert repaint.head_share(panel, _marks(chin_y=80, shoulder_y=60)) is None  # upside down
+
+
+def test_the_head_mesh_is_the_faces_above_the_cut():
+    """Guards a head pass painting the body again, or a mesh with nothing above the cut."""
+    mesh = trimesh.creation.cylinder(radius=0.2, height=2.0, sections=16)
+    mesh.apply_transform(trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0]))  # +Y up
+    mesh = mesh.subdivide().subdivide()
+    level = repaint.head_level(mesh, 0.25)
+    assert level == pytest.approx(0.5)
+    head = repaint.head_mesh(mesh, level)
+    assert 0 < len(head.faces) < len(mesh.faces) / 2
+    assert head.vertices[:, 1].min() >= 1.0 - 0.25 * 2.0 - 1e-9
+    assert len(head.vertices) == len(np.unique(head.faces))  # no vertex left without a face
+    flat = trimesh.Trimesh(mesh.vertices * [1, 0, 1], mesh.faces, process=False)
+    assert repaint.head_mesh(flat, 0.0) is None
+
+
+def test_a_head_panel_is_cropped_to_the_head():
+    """Guards a head reference that is mostly empty, so the model reads a tiny face."""
+    panel = _figure_panel()
+    head = repaint.head_panel(panel, 50 / 179)
+    assert head.shape == (50, 20, 4) and (head[..., 3] == 255).all()
+
+
+def test_head_views_outweigh_the_bodys_and_are_named_apart():
+    """Guards a body view's small, garbled face blended evenly into the head pass's."""
+    from threedit.contracts import GeneratedView, GeneratedViews
+    from threedit.surface import Fit
+
+    def one(name, weight):
+        rgba = np.zeros((4, 4, 4), np.uint8)
+        return GeneratedView(name, rgba, np.eye(3), Fit(1.0, (0, 0), (0, 0)), weight)
+
+    body = GeneratedViews((one("front", 1.0), one("left", 0.1)))
+    both = repaint.with_head(body, GeneratedViews((one("front", 1.0), one("left", 0.1))), 1.5)
+    assert [v.above for v in both.views] == [None, None, 1.5, 1.5]
+    assert [v.name for v in both.views] == ["front", "left", "head front", "head left"]
+    assert [v.weight for v in both.views] == [1.0, 0.1, 100.0, 10.0]

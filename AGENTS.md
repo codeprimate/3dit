@@ -1,6 +1,6 @@
 # AGENTS.md
 
-3dit: one image in, its 3D scene (`.ply`) plus one output out: a self-contained 3D page (`-f html`, default), a looping video in which the camera swings side to side around the subject (`-f mp4`/`webm`), or the scene alone (`-f ply`). Installed for use as a uv tool (`uv tool install --editable .`); this repo is the source. Apple SHARP + metalsplat on macOS Apple Silicon (MPS). Python 3.13, uv.
+3dit: one image in, its 3D scene (`.ply`; for a character sheet, its mesh and paint) plus one output out: a self-contained 3D page (`-f html`, default), a looping video in which the camera swings side to side around the subject (`-f mp4`/`webm`), or the scene alone (`-f ply`). Installed for use as a uv tool (`uv tool install --editable .`); this repo is the source. Apple SHARP + metalsplat on macOS Apple Silicon (MPS). Python 3.13, uv.
 
 Read [docs/development.md](docs/development.md) (commands, code map, rules) and [docs/architecture.md](docs/architecture.md) (how it works, why). The code and tests are the contract.
 

@@ -1,5 +1,6 @@
 """Character sheets through the CLI, with fake models: routing, reuse, notes, refusals."""
 
+import io
 import json
 import logging
 import re
@@ -7,9 +8,10 @@ import re
 import numpy as np
 import pytest
 from fakes import Cli, FakeClassifier, FakeShapePredictor
+from PIL import Image
 
+from threedit import atlas, page, scene, sheet, surface
 from threedit import constants as C
-from threedit import page, scene, sheet
 
 
 @pytest.fixture
@@ -26,15 +28,18 @@ def _page_doc(html: str) -> dict:
     return json.loads(m.group(1))
 
 
-def test_sheet_writes_a_full_turn_page_and_a_sheet_ply(cli):
+SHEET_FILES = {"hero.png", "hero.mesh.glb", "hero.paint.png"}
+
+
+def test_sheet_writes_a_full_turn_page_its_mesh_and_its_paint(cli):
     """Guards a sheet taking the photo path, or its page keeping the photo's swing limits."""
     src = cli.image("hero.png", "sheet_basic.png")
     r = cli.run(src)
     assert r.code == 0, r.err
-    assert cli.files() == {"hero.png", "hero.ply", "hero.html"}
+    assert cli.files() == SHEET_FILES | {"hero.html"}  # no .ply: only -f ply writes one
     assert "sheet · side faces left" in r.err
     assert cli.predictor.calls == []  # SHARP never ran
-    assert scene.read_kind(cli.work / "hero.ply") == "sheet"
+    assert atlas.read_source(cli.work / "hero.paint.png") == C.PAINT_PANELS
     doc = _page_doc((cli.work / "hero.html").read_text())
     assert doc["limits"]["yaw_deg"] >= 180
     views = cli.sheet_tools["shape"].calls[0]
@@ -46,8 +51,8 @@ def test_only_coloring_sees_the_upscaled_panels(cli, monkeypatch):
     from threedit import surface
 
     colored = []
-    real_build = surface.build
-    monkeypatch.setattr(surface, "build", lambda mesh, v: colored.append(v) or real_build(mesh, v))
+    real = surface.painter
+    monkeypatch.setattr(surface, "painter", lambda pts, v: colored.append(v) or real(pts, v))
     r = cli.run(cli.image("hero.png", "sheet_basic.png"))
     assert r.code == 0, r.err
     shaped, up = cli.sheet_tools["shape"].calls[0], cli.sheet_tools["upscale"]
@@ -57,14 +62,82 @@ def test_only_coloring_sees_the_upscaled_panels(cli, monkeypatch):
     assert len(up.calls) == 3 and up.released >= 1
 
 
-def test_rerun_reuses_the_sheet_without_loading_any_model(cli):
-    """Guards a rerun loading CLIP and the shape model again for an unchanged sheet."""
+def test_a_rerun_reads_the_saved_mesh_and_paint_and_loads_only_the_pose_model(cli):
+    """Guards a second output shaping or painting again, or reading the panels to do it."""
     src = cli.image("hero.png", "sheet_basic.png")
-    cli.run(src)
+    assert cli.run(src, "-f", "ply").code == 0
     cli.sheet_factory_calls.clear()
+    r = cli.run(src)
+    assert r.code == 0 and "sheet reused · rigged" in r.err, r.err
+    assert cli.sheet_factory_calls == ["pose"]  # the rig is solved again; nothing else runs
+    assert len(cli.sheet_tools["shape"].calls) == 1
+    assert "rig" in _page_doc((cli.work / "hero.html").read_text())
+
+
+def test_force_shapes_and_paints_again(cli):
+    """Guards --force keeping a mesh the owner asked to replace."""
+    src = cli.image("hero.png", "sheet_basic.png")
+    assert cli.run(src).code == 0
     r = cli.run(src, "--force")
-    assert "sheet reused" in r.err
-    assert cli.sheet_factory_calls == []
+    assert r.code == 0 and "sheet replaced · side faces left" in r.err, r.err
+    assert len(cli.sheet_tools["shape"].calls) == 2
+
+
+def test_a_deleted_paint_is_painted_again_on_the_saved_mesh(cli):
+    """Guards a missing paint costing a new mesh, or a new paint that no longer fits its mesh."""
+    src = cli.image("hero.png", "sheet_basic.png")
+    assert cli.run(src).code == 0
+    mesh = (cli.work / "hero.mesh.glb").read_bytes()
+    first = (cli.work / "hero.paint.png").read_bytes()
+    (cli.work / "hero.paint.png").unlink()
+    (cli.work / "hero.html").unlink()
+    r = cli.run(src)
+    assert r.code == 0 and "mesh reused · side faces left" in r.err, r.err
+    assert len(cli.sheet_tools["shape"].calls) == 1
+    assert (cli.work / "hero.mesh.glb").read_bytes() == mesh
+    again = np.asarray(Image.open(cli.work / "hero.paint.png").convert("RGB")).astype(int)
+    before = np.asarray(Image.open(io.BytesIO(first)).convert("RGB")).astype(int)
+    # The same paint on the same atlas: the panels are registered again, so edges move a texel.
+    assert np.abs(again - before).mean() < 8
+
+
+def test_the_owners_own_paint_colors_every_output_and_is_never_replaced(cli, paint):
+    """Guards an edited paint ignored, or painted over by a later run without --force."""
+    src = cli.image("hero.png", "sheet_basic.png")
+    assert cli.run(src).code == 0
+    own = Image.new("RGB", (64, 64), (10, 200, 30))  # any square size, no 3dit tag
+    own.save(cli.work / "hero.paint.png")
+    saved = (cli.work / "hero.paint.png").read_bytes()
+    (cli.work / "hero.html").unlink()
+    r = cli.run(src, "-f", "ply", "--repaint")
+    assert r.code == 0 and "sheet reused · your paint" in r.err, r.err
+    assert paint.calls == [] and (cli.work / "hero.paint.png").read_bytes() == saved
+    gaussians, _meta = scene.load_scene(cli.work / "hero.ply")
+    seen = surface.linear_to_srgb(gaussians.colors[0].numpy()).mean(axis=0) * 255
+    assert np.abs(seen - (10, 200, 30)).max() < 3
+    # A new mesh cannot wear it: without --force the run stops before replacing it.
+    (cli.work / "hero.mesh.glb").unlink()
+    r = cli.run(src)
+    assert r.code == 1 and "your own paint" in r.err and "--force" in r.err
+    assert (cli.work / "hero.paint.png").read_bytes() == saved
+
+
+def test_a_paint_that_is_not_square_fails_with_the_fix(cli):
+    """Guards an edited paint of the wrong shape coloring the figure with garbage."""
+    src = cli.image("hero.png", "sheet_basic.png")
+    assert cli.run(src).code == 0
+    Image.new("RGB", (64, 32), (0, 0, 0)).save(cli.work / "hero.paint.png")
+    (cli.work / "hero.html").unlink()
+    r = cli.run(src)
+    assert r.code == 1 and "a paint is square" in r.err and "delete it" in r.err
+
+
+def test_a_paint_is_never_taken_as_an_input_image(cli):
+    """Guards `3dit *.png` converting a sheet's paint into a scene of its own."""
+    src = cli.image("hero.png", "sheet_basic.png")
+    assert cli.run(src).code == 0
+    r = cli.run(cli.work / "hero.paint.png")
+    assert "a sheet's paint" in r.err and not (cli.work / "hero.paint.html").exists()
 
 
 def test_photos_never_touch_the_sheet_models(cli):
@@ -137,12 +210,13 @@ def test_sheet_that_classifies_as_too_few_bodies_is_a_photo(cli):
     assert scene.read_kind(cli.work / "hero.ply") == "photo"
 
 
-def test_foreign_ply_is_refused_for_a_sheet(cli):
+def test_a_mesh_3dit_did_not_make_is_refused_for_a_sheet(cli):
+    """Guards the owner's own model, named like a saved mesh, being overwritten."""
     src = cli.image("hero.png", "sheet_basic.png")
-    (cli.work / "hero.ply").write_text("ply\nformat ascii 1.0\nend_header\n")
+    (cli.work / "hero.mesh.glb").write_bytes(b"glTF, but not ours")
     r = cli.run(src)
-    assert r.code == 1 and "was not made by 3dit" in r.err
-    assert (cli.work / "hero.ply").read_text().startswith("ply")
+    assert r.code == 1 and "was not made by 3dit" in r.err and "--force" in r.err
+    assert (cli.work / "hero.mesh.glb").read_bytes() == b"glTF, but not ours"
 
 
 def test_sheet_video_is_a_full_turn(cli, monkeypatch):
@@ -222,6 +296,7 @@ def test_terminal_shows_the_sheet_pipeline_then_one_result_row(cli, monkeypatch)
         "upscale panels",
         "color",
         "rig",
+        "unwrap and paint",
         "write page",
     ]
     assert "front · side · rear, 2 extras ignored" in block[1]
@@ -299,9 +374,9 @@ def test_rigged_sheet_page_carries_skeleton_and_skin(cli):
     assert [j["name"] for j in rig["joints"]] == [n for n, _p in C.RIG_JOINTS]
     assert rig["joints"][0]["parent"] == -1
     packed = np.frombuffer(_skin(html), "<u2").reshape(-1, C.RIG_BONES_PER_SPLAT)
-    saved = scene.read_rig(cli.work / "hero.ply")
-    assert (packed & 0xFF).astype(np.uint8).tolist() == saved.weights.tolist()
-    assert (packed >> 8).astype(np.uint8).tolist() == saved.bones.tolist()
+    weights, bones = (packed & 0xFF).astype(int), (packed >> 8).astype(int)
+    assert len(packed) > C.SHEET_POINTS // 2  # a row for every splat
+    assert (weights.sum(axis=1) == 255).all() and bones.max() < len(rig["joints"])
     found = re.search(r'<script id="motions" type="application/json">(.*?)</script>', html, re.S)
     assert found and json.loads(found.group(1)) == page.motions()
 
@@ -342,19 +417,16 @@ def test_hidden_legs_leave_the_walk_out_of_the_page(cli):
     assert _page_doc((cli.work / "b.html").read_text())["rig"]["hide"] == []
 
 
-def test_a_rerun_reuses_the_scene_and_its_rig_and_loads_no_model(cli):
-    """Guards a second page or video rebuilding the rig, or losing it, when the scene is reused."""
+def test_a_ply_input_page_carries_exactly_the_rig_its_ply_holds(cli):
+    """Guards a page packing a skin other than the one saved with its scene."""
     src = cli.image("hero.png", "sheet_basic.png")
     assert cli.run(src, "-f", "ply").code == 0
-    first = scene.read_rig(cli.work / "hero.ply")
-    cli.sheet_factory_calls.clear()
-    r = cli.run(src)
-    assert r.code == 0, r.err
-    assert cli.sheet_factory_calls == []
-    again = scene.read_rig(cli.work / "hero.ply")
-    assert first is not None and again is not None
-    np.testing.assert_array_equal(first.weights, again.weights)
-    assert "rig" in _page_doc((cli.work / "hero.html").read_text())
+    assert cli.run(cli.work / "hero.ply", "-f", "html").code == 0
+    packed = np.frombuffer(_skin((cli.work / "hero.html").read_text()), "<u2")
+    packed = packed.reshape(-1, C.RIG_BONES_PER_SPLAT)
+    saved = scene.read_rig(cli.work / "hero.ply")
+    assert (packed & 0xFF).astype(np.uint8).tolist() == saved.weights.tolist()
+    assert (packed >> 8).astype(np.uint8).tolist() == saved.bones.tolist()
 
 
 def _run_state(cli, factory):
@@ -415,22 +487,26 @@ def test_repaint_colors_the_scene_from_the_paint_models_views(cli, paint, monkey
     from threedit import surface
 
     colored = []
-    real_build = surface.build
+    real_painter, real_place = surface.painter, surface.place
 
-    def build(mesh, views, generated=None):
+    def painter(points, views, generated=None):
         colored.append(generated)
-        made = real_build(mesh, views, generated)
-        colored.append(made[0])
-        return made
+        return real_painter(points, views, generated)
 
-    monkeypatch.setattr(surface, "build", build)
+    def place(*args):
+        colored.append(real_place(*args))
+        return colored[-1]
+
+    monkeypatch.setattr(surface, "painter", painter)
+    monkeypatch.setattr(surface, "place", place)
     shape = cli.sheet_tools["shape"]
     real_views = paint.views
     paint.views = lambda *a, **k: paint.loaded_beside.append(shape.released) or real_views(*a, **k)
     r = cli.run(cli.image("hero.png", "sheet_basic.png"), "--repaint")
     assert r.code == 0, r.err
-    assert cli.files() == {"hero.png", "hero.ply", "hero.html"}
+    assert cli.files() == SHEET_FILES | {"hero.html"}
     assert "sheet · repainted" in r.err
+    assert atlas.read_source(cli.work / "hero.paint.png") == C.PAINT_REPAINT
     assert paint.loaded_beside == [1]  # the shape model had left before the paint model ran
     assert len(paint.calls) == 1 and len(paint.calls[0][1]) == 3  # front, side, rear
     assert paint.released == 1  # and it left in turn, before the upscaler's work
@@ -442,6 +518,19 @@ def test_repaint_colors_the_scene_from_the_paint_models_views(cli, paint, monkey
     assert np.abs(seen - REPAINT_COLORS["front"]).max() < 12
 
 
+def test_repaint_paints_the_head_again_on_its_own(cli, paint, monkeypatch):
+    """Guards a face left at the whole figure's 50 px, or a head pass fed the whole panels."""
+    from threedit import repaint
+
+    monkeypatch.setattr(repaint, "head_share", lambda front, marks: 0.3)
+    r = cli.run(cli.image("hero.png", "sheet_basic.png"), "--repaint")
+    assert r.code == 0, r.err
+    (body_faces, body_refs), (head_faces, head_refs) = paint.calls
+    assert 0 < head_faces < body_faces
+    assert all(h[0] < b[0] for h, b in zip(head_refs, body_refs, strict=True))  # shorter crops
+    assert len(cli.sheet_tools["upscale"].calls) == 12 and paint.released == 1
+
+
 def test_the_paint_model_is_never_built_without_the_flag(cli, paint):
     """Guards 30 GB loaded for a sheet nobody asked to repaint."""
     r = cli.run(cli.image("hero.png", "sheet_basic.png"))
@@ -449,16 +538,23 @@ def test_the_paint_model_is_never_built_without_the_flag(cli, paint):
     assert "repaint" not in cli.sheet_factory_calls and paint.calls == []
 
 
-def test_a_repainted_scene_and_a_panel_scene_are_not_reused_for_each_other(cli, paint):
-    """Guards a page showing panel colors under --repaint, or repainted ones without it."""
+def test_a_repaint_is_kept_until_asked_again_and_replaces_a_panel_paint(cli, paint):
+    """Guards a page showing panel colors after a repaint, or the paint model running twice."""
     src = cli.image("hero.png", "sheet_basic.png")
+    page_file, shape = cli.work / "hero.html", cli.sheet_tools["shape"]
     assert cli.run(src).code == 0
-    r = cli.run(src, "--repaint", "--force")
-    assert r.code == 0 and "sheet replaced · repainted" in r.err and len(paint.calls) == 1
-    r = cli.run(src, "--repaint", "--force")
-    assert r.code == 0 and "sheet reused" in r.err and len(paint.calls) == 1
-    r = cli.run(src, "--force")
+    page_file.unlink()
+    r = cli.run(src, "--repaint")  # the panels' paint gives way; the mesh stays
+    assert r.code == 0 and "mesh reused · repainted" in r.err, r.err
+    assert len(paint.calls) == 1 and len(shape.calls) == 1
+    for flags in (["--repaint"], []):  # asked again, or the flag left out: the repaint stands
+        page_file.unlink()
+        r = cli.run(src, *flags)
+        assert r.code == 0 and "sheet reused · repainted" in r.err, r.err
+        assert len(paint.calls) == 1
+    r = cli.run(src, "--force")  # only --force goes back to the panels
     assert r.code == 0 and "sheet replaced · side faces" in r.err
+    assert atlas.read_source(cli.work / "hero.paint.png") == C.PAINT_PANELS
 
 
 def test_repaint_plan_shows_the_paint_rows(cli, paint, monkeypatch):
@@ -480,7 +576,7 @@ def test_repaint_plan_shows_the_paint_rows(cli, paint, monkeypatch):
     r = cli.run(cli.image("hero.png", "sheet_basic.png"), "--repaint")
     assert r.code == 0, r.err
     block = "".join(rep.stream.getvalue() for rep in drawn)
-    for label in ("load paint model", "repaint", "6 views · 2x", "from six painted views"):
+    for label in ("load paint model", "repaint", "6 views · 2x", "from the painted views"):
         assert label in block
     assert "upscale panels" not in block
 

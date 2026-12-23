@@ -8,10 +8,14 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from threedit import constants as C
 from threedit.contracts import Rig, Scene, SceneKind
 from threedit.paths import atomic
+
+if TYPE_CHECKING:
+    from plyfile import PlyData
 
 
 class _Foreign:
@@ -86,21 +90,29 @@ def save_scene(
     A sheet scene also gets a kind comment; a photo scene's header is as it always was.
     A rig adds the `joint` and `skin` elements and its format comment.
     """
+    with atomic(path) as part:
+        to_ply(scene, key, kind, rig).write(part)
+
+
+def to_ply(scene: Scene, key: str, kind: SceneKind = "photo", rig: Rig | None = None) -> PlyData:
+    """The scene as `save_scene` writes it, held in memory: nothing touches the disk."""
+    import io
+
     from sharp.utils.gaussians import save_ply
 
     gaussians, meta = scene
     width, height = meta.resolution_px
-    with atomic(path) as part:
-        plydata = save_ply(gaussians, meta.focal_length_px, (height, width), part)
-        # plyfile's `comments` getter returns a copy, so append() would be lost.
-        extra = [f"{C.SHEET_KIND_COMMENT} sheet"] if kind == "sheet" else []
-        if rig is not None:
-            extra.append(f"{C.RIG_COMMENT} {C.RIG_FORMAT}")
-            if rig.hide:
-                extra.append(f"{C.RIG_HIDE_COMMENT} {' '.join(rig.hide)}")
-            plydata.elements = [*plydata.elements, *_rig_elements(rig)]
-        plydata.comments = [*plydata.comments, f"{C.SCENE_KEY_COMMENT} {key}", *extra]
-        plydata.write(part)
+    # save_ply writes as it builds; plyfile takes a stream, so the write goes nowhere.
+    plydata = save_ply(gaussians, meta.focal_length_px, (height, width), io.BytesIO())
+    # plyfile's `comments` getter returns a copy, so append() would be lost.
+    extra = [f"{C.SHEET_KIND_COMMENT} sheet"] if kind == "sheet" else []
+    if rig is not None:
+        extra.append(f"{C.RIG_COMMENT} {C.RIG_FORMAT}")
+        if rig.hide:
+            extra.append(f"{C.RIG_HIDE_COMMENT} {' '.join(rig.hide)}")
+        plydata.elements = [*plydata.elements, *_rig_elements(rig)]
+    plydata.comments = [*plydata.comments, f"{C.SCENE_KEY_COMMENT} {key}", *extra]
+    return plydata
 
 
 _JOINT_DTYPE = [("parent", "i1"), ("x", "f4"), ("y", "f4"), ("z", "f4")]

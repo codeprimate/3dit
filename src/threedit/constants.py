@@ -180,24 +180,23 @@ SHEET_VIEW_ZOOM_RANGE = (0.15, 1.5)  # close enough for a face to fill the view
 SHEET_VIEW_PAN = 0.27  # 1.8 tall at about 3.35 deep: the center reaches the head or the feet
 # A sheet's stages and their typical seconds on an M1 Max (about 3m10s in all), for the
 # plan line and the time-left estimate. Shaping's estimate switches to its own pace.
-SHEET_STAGES = (
-    ("views", "find views", 15.0),
-    ("model", "load shape model", 25.0),
-    ("shaping", "shape", 105.0),
-    ("surface", "build surface", 15.0),
-    ("upscale", "upscale panels", 10.0),
-    ("color", "color", 8.0),
-    ("rig", "rig", 10.0),
-)
-# The same under --repaint: the paint model and its six views stand where the panels'
-# upscale did. Seconds from the Grandma run on the M1 Max: 15 steps at about 19 s each.
-SHEET_REPAINT_STAGES = (
-    *SHEET_STAGES[:4],
-    ("paint_model", "load paint model", 10.0),
-    ("repaint", "repaint", 300.0),
-    ("color", "color", 15.0),
-    ("rig", "rig", 10.0),
-)
+# A run shows the rows it needs (cli.sheet_stages): a saved mesh stands in for the views
+# and the shaping, a saved paint for the painting. Each row: label, typical seconds.
+SHEET_STAGE_ROWS = {
+    "views": ("find views", 15.0),
+    "model": ("load shape model", 25.0),
+    "shaping": ("shape", 105.0),
+    "surface": ("build surface", 15.0),
+    "saved_mesh": ("load mesh", 3.0),
+    "upscale": ("upscale panels", 10.0),
+    # --repaint: the estimate switches to the run's own pace once its bar moves.
+    "paint_model": ("load paint model", 10.0),
+    "repaint": ("repaint", 580.0),  # two passes of 20 steps at 512 px on the M1 Max
+    "color": ("color", 8.0),
+    "rig": ("rig", 10.0),
+    # The unwrap is most of it: 37 s on a 640k-face mesh; a saved mesh keeps its own.
+    "atlas": ("unwrap and paint", 60.0),
+}
 SHEET_OUTPUT_STAGES = {
     "html": (("page", "write page", 6.0),),
     "video": (("video", "render video", 6.0),),
@@ -414,6 +413,21 @@ BODY_KTX2_ARGS = ("-etc1s", "-quality", "90", "-effort", "4", "-mipmap", "-ktx2"
 BASISU_TIMEOUT_S = 300
 BODY_HEAD_TEXEL_SCALE = 2.0  # the head's texels per cm over the rest's: face 1.6-1.9x sharper
 BODY_ROUGHNESS = 0.9  # painted color, not a shiny surface; metallic is 0
+# A sheet's saved mesh and its paint (atlas.py), beside the output: a later run neither
+# shapes nor paints again, and the owner may edit or replace the paint.
+MESH_SUFFIX = ".mesh.glb"  # the shaped mesh with its UVs, in the shape model's frame
+PAINT_SUFFIX = ".paint.png"  # the paint, as that mesh's UV atlas
+MESH_VERSION = 1  # in the mesh's key: raise it when the mesh or its UVs are made another way
+MESH_EXTRAS = "threedit"  # asset.extras: {"key": ...}
+PAINT_ATLAS_PX = 2048
+PAINT_HEAD_TEXEL_SCALE = 2.0  # as BODY_HEAD_TEXEL_SCALE: the body's face is read from these
+PAINT_TAG = "3dit"  # the PNG text naming what painted it; an image without it is the owner's
+PAINT_PNG_COMPRESS = 3  # zlib level: about 1 s for the atlas, a few MB over the smallest
+PAINT_NEIGHBORS = 4  # atlas texels a point blends its color from
+# What painted a paint, in its tag and in the key of a scene colored from it.
+PAINT_PANELS = f"panels/{SHEET_PIPELINE_VERSION}"
+PAINT_REPAINT_PREFIX = "repaint/"
+PAINT_OWN = "own"  # an image with no tag: the owner's
 # Welds (welds.py): limbs the shape model fused to the body, found in two X poses and cut.
 BODY_WELD_ARM_OUT_DEG = 120.0  # each arm from straight down: 30 degrees above level
 BODY_WELD_LEG_OUT_DEG = 25.0  # each leg from straight down
@@ -468,7 +482,6 @@ PAINT_DINO_NAME = "hunyuan3d-paint-dinov2-giant.mlx.safetensors"
 PAINT_DINO_URL = f"https://huggingface.co/{PAINT_REPO_REVISION}/paint_dino.safetensors"
 PAINT_DINO_SHA256 = "8f5c88f40ce1818052a8041de14a9f1384f03fc07526d92d2b79e4b77d5e5486"
 PAINT_DINO_PARTS = ("blocks", "cls_token", "norm", "patch_embed", "pos_embed")
-PAINT_MODEL_ID = f"hunyuan3d-paint-2.1-mlx-55f8bee/{PAINT_UNET_NAME}"  # in a repainted scene's key
 # A tool that loads several registry models, in the order its factory takes their caches.
 TOOL_MODELS = {"repaint": ("paint_unet", "paint_vae", "paint_dino")}
 # The model's own six cameras, in its order: (name, azimuth, elevation, weight in the blend).
@@ -481,13 +494,26 @@ REPAINT_VIEWS = (
     ("top", 0, 90, 0.05),
     ("bottom", 180, -90, 0.05),
 )
+# The diffusion's settings. The size is the model's own: at 768 px it drew a second mouth and
+# eye on the cheeks (measured on one sheet), so detail comes from the head pass instead. The
+# port's own steps and guidance are 15 and 3.0: these are slower and steadier, since
+# --repaint is a cleanup pass and may take its time.
 REPAINT_VIEW_PX = 512  # the diffusion's size, and each generated view's
+REPAINT_STEPS = 20
+REPAINT_GUIDANCE = 4.0  # how hard the views follow the references
+REPAINT_SEED_BITS = 32  # each run draws a new seed this wide: NumPy's seed takes no more
+# In a repainted scene's key: the model and the settings its views were drawn with.
+PAINT_MODEL_ID = (
+    f"hunyuan3d-paint-2.1-mlx-55f8bee/{PAINT_UNET_NAME}"
+    f"/{REPAINT_VIEW_PX}px-{REPAINT_STEPS}steps-g{REPAINT_GUIDANCE}-head"
+)
+PAINT_REPAINT = f"{PAINT_REPAINT_PREFIX}{PAINT_MODEL_ID}"  # a paint's tag: see PAINT_PANELS
 # The normal and position maps are drawn this large and downsized to the view size, as
-# upstream does: a map drawn at 512 px differs from that in 18.5% of its pixels.
+# upstream does: a map drawn at the view size differs (at 512 px, in 18.5% of its pixels).
 REPAINT_MAP_PX = 2048
 REPAINT_MAP_FACES = 40_000  # the maps are drawn from the mesh simplified to this, as upstream
 REPAINT_MAX_REFERENCES = 3  # each reference costs about 7 GB; four are unmeasured
-REPAINT_REFERENCE_PX = 512
+REPAINT_REFERENCE_PX = REPAINT_VIEW_PX  # the net resizes a reference to the view size
 REPAINT_REFERENCE_MARGIN = 0.05  # white around a reference's figure, as a share of its side
 REPAINT_PROMPT = "high quality"  # upstream's; the model's learned tokens replace it
 REPAINT_MODE = "hunyuanpaintpbr"  # the pipeline upstream's training config names
@@ -497,3 +523,9 @@ REPAINT_CACHE_LIMIT_BYTES = 2 << 30
 # Coloring from generated views (surface.py): facing⁴, where a panel takes facing², so a
 # view seen at a slant gives way sooner to the one that sees the point squarely.
 REPAINT_FACING_POWER = 4.0
+# The head pass: the head alone fills a second set of views, since a whole figure leaves the
+# face about 50 px wide, too few for eyes. The cut is this share of the way from the chin
+# down to the shoulders, on the front panel's landmarks.
+REPAINT_HEAD_NECK_SHARE = 0.5
+REPAINT_HEAD_WEIGHT = 100.0  # a head view's say against a body view's, where both see a point
+REPAINT_HEAD_PREFIX = "head "  # a head view's name: for messages

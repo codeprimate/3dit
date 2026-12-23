@@ -14,6 +14,8 @@ view's rotation and fit are in surface.py's terms: x right, y up, larger z neare
 from __future__ import annotations
 
 import gc
+import logging
+import secrets
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -21,12 +23,20 @@ import numpy as np
 from PIL import Image
 
 from threedit import constants as C
-from threedit.contracts import GeneratedView, GeneratedViews, JobError, StepCallback
+from threedit.contracts import (
+    GeneratedView,
+    GeneratedViews,
+    JobError,
+    Landmarks,
+    StepCallback,
+)
 from threedit.models import ModelCache, ModelError
 from threedit.surface import Fit
 
 if TYPE_CHECKING:
     import trimesh
+
+log = logging.getLogger("threedit")
 
 # The diffusion: (references, normal maps + position maps, ...) to {"albedo": views, "mr": views}.
 Net = Callable[..., dict[str, list[Image.Image]]]
@@ -41,6 +51,9 @@ DAMAGED_MODEL = "paint model file is damaged; run 3dit models refresh"
 OUT_OF_MEMORY = "not enough memory to repaint; close other apps, or run without --repaint"
 BLANK_VIEW = "paint model drew a blank {name} view; run again, or run without --repaint"
 MEMORY_WORDS = ("malloc", "out of memory", "allocate")  # how MLX words a failed allocation
+# COCO-WholeBody keypoints the head cut reads: the chin's tip and the two shoulders.
+CHIN = 23 + 8
+SHOULDERS = (5, 6)
 
 
 def reference(rgba: np.ndarray) -> Image.Image:
@@ -55,6 +68,77 @@ def reference(rgba: np.ndarray) -> Image.Image:
     flat = Image.new("RGB", square.size, WHITE)
     flat.paste(square, mask=square.getchannel("A"))
     return flat
+
+
+def _rows(alpha: np.ndarray) -> tuple[int, int]:
+    """The first and last pixel rows a panel's figure covers."""
+    rows = np.flatnonzero((alpha > OPAQUE).any(axis=1))
+    if len(rows) == 0:
+        raise ValueError("a panel with no figure has no head")
+    return int(rows[0]), int(rows[-1])
+
+
+def head_share(front: np.ndarray, marks: Landmarks | None) -> float | None:
+    """Where the head ends, as a share of the figure's height down from its top: between
+    the chin and the shoulders of the front panel. None when the panel's landmarks do not
+    show them, and then there is no head pass."""
+    if marks is None:
+        return None
+    if (marks.scores[[CHIN, *SHOULDERS]] < C.SHEET_LANDMARK_MIN_SCORE).any():
+        return None
+    chin = float(marks.points[CHIN, 1])
+    shoulders = float(marks.points[list(SHOULDERS), 1].mean())
+    top, bottom = _rows(front[..., 3])
+    cut = chin + C.REPAINT_HEAD_NECK_SHARE * (shoulders - chin)
+    share = (cut - top) / max(1, bottom - top)
+    return share if chin < shoulders and 0.0 < share < 1.0 else None
+
+
+def head_level(mesh: trimesh.Trimesh, share: float) -> float:
+    """The head's cut on `mesh` (+Y up): the Y that `share` of its height lies above."""
+    low, high = mesh.vertices[:, 1].min(), mesh.vertices[:, 1].max()
+    return float(high - share * (high - low))
+
+
+def head_mesh(mesh: trimesh.Trimesh, level: float) -> trimesh.Trimesh | None:
+    """The faces of `mesh` (+Y up) wholly above `level`, or None if there are none.
+    The renderer centers and scales whatever it is given, so this fills its views."""
+    import trimesh
+
+    keep = (mesh.vertices[mesh.faces][:, :, 1] > level).all(axis=1)
+    if not keep.any():
+        return None
+    head = trimesh.Trimesh(mesh.vertices, mesh.faces[keep], process=False)
+    head.remove_unreferenced_vertices()
+    return head
+
+
+def head_panel(panel: np.ndarray, share: float) -> np.ndarray:
+    """A panel's head: its rows above the cut, cropped to what the figure covers there."""
+    top, bottom = _rows(panel[..., 3])
+    rows = panel[top : top + max(1, round(share * (bottom - top)))]
+    cols = np.flatnonzero((rows[..., 3] > OPAQUE).any(axis=0))
+    if len(cols) == 0:
+        return np.ascontiguousarray(rows)
+    return np.ascontiguousarray(rows[:, cols[0] : cols[-1] + 1])
+
+
+def with_head(body: GeneratedViews, head: GeneratedViews, level: float) -> GeneratedViews:
+    """Both passes as one set of views: where a head view sees a point it outweighs the
+    body's, and its trust fades at the cut, so the body's paint takes over down the neck.
+    A head view colors nothing below `level`, the cut."""
+    import dataclasses
+
+    raised = tuple(
+        dataclasses.replace(
+            view,
+            name=C.REPAINT_HEAD_PREFIX + view.name,
+            weight=view.weight * C.REPAINT_HEAD_WEIGHT,
+            above=level,
+        )
+        for view in head.views
+    )
+    return GeneratedViews(body.views + raised)
 
 
 def map_mesh(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
@@ -147,12 +231,15 @@ class HunyuanRepainter:
         on_step: StepCallback | None = None,
     ) -> GeneratedViews:
         """`views`, from references already prepared (see `reference`). The first
-        REPAINT_MAX_REFERENCES are used; the model reads its DINO features from the first."""
+        REPAINT_MAX_REFERENCES are used; the model reads its DINO features from the first.
+        Each call draws a new seed, so a run again is another draw of the figure."""
         from threedit.vendor.hy3dpaint_mlx.DifferentiableRenderer.mesh_render_mlx import (
             MeshRenderMLX,
         )
 
         net = self.load()
+        seed = secrets.randbits(C.REPAINT_SEED_BITS)
+        log.debug("repaint: seed %d", seed)
         small = map_mesh(mesh)
         render = MeshRenderMLX(default_resolution=C.REPAINT_MAP_PX)
         render.set_mesh(np.asarray(small.vertices), np.asarray(small.faces))
@@ -171,6 +258,9 @@ class HunyuanRepainter:
                 prompt=C.REPAINT_PROMPT,
                 custom_view_size=C.REPAINT_VIEW_PX,
                 resize_input=True,
+                seed=seed,
+                steps=C.REPAINT_STEPS,
+                guidance=C.REPAINT_GUIDANCE,
                 on_step=on_step,
             )
         except RuntimeError as err:

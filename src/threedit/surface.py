@@ -346,7 +346,8 @@ def project(
     ui, vi = np.round(u).astype(int), np.round(v).astype(int)
     inside = (ui >= 0) & (ui < w) & (vi >= 0) & (vi < h)
     # Depth test on a coarse grid, so sampled points occlude each other without holes.
-    cell = max(2, round(np.sqrt(alpha.sum() / max(1, len(points)) * 16)))
+    # Sized by the points in the frame: a view of the head alone sees a share of them.
+    cell = max(2, round(np.sqrt(alpha.sum() / max(1, int(inside.sum())) * 16)))
     gw = w // cell + 1
     cells = np.where(inside, (vi // cell) * gw + ui // cell, 0)
     zbuf = np.full((h // cell + 1) * gw, -np.inf)
@@ -461,6 +462,9 @@ def _blend_generated(
             power=C.REPAINT_FACING_POWER,
         )
         weight = view.weight * proj.weight
+        if view.above is not None:
+            # A view of the head alone: from below it also sees the body's undersides.
+            weight = np.where(points[:, 1] > view.above, weight, 0.0)
         acc += weight[:, None] * proj.rgb
         wsum += weight
     return acc, wsum
@@ -649,20 +653,48 @@ def place(points: np.ndarray, normals: np.ndarray, colors: np.ndarray, spacing: 
     )
 
 
-def build(
-    mesh: trimesh.Trimesh, views: Views, generated: GeneratedViews | None = None
-) -> tuple[Placed, SideLabel, dict[str, Registration]]:
-    """The scene's Gaussians, which side the side view turned out to show, and each panel's
-    registered camera (color_points with them colors any other point of the surface).
-    With `generated` (--repaint) the colors come from those views, not the panels."""
-    points, normals, spacing = sample(mesh, C.SHEET_POINTS)
+@dataclass(frozen=True)
+class Painter:
+    """How a sheet's surface is colored: from its panels through their registered cameras,
+    or, with `generated` (--repaint), from those views alone."""
+
+    views: Views
+    side: SideLabel  # the side the side view turned out to show
+    cameras: dict[str, Registration]
+    generated: GeneratedViews | None = None
+
+    def colors(
+        self,
+        points: np.ndarray,
+        normals: np.ndarray,
+        parts: np.ndarray | None = None,
+        arm_share: float | None = None,
+    ) -> np.ndarray:
+        """Linear RGB for any points of the surface. `parts` is each point's part (see
+        color_points); with it and `arm_share`, rig.arm_share's, only an arm reads an arm."""
+        if self.generated is not None:
+            return color_points(points, normals, self.generated, parts=parts)
+        hands = hand.build(points, self.views, self.side, self.cameras)
+        arms = None
+        if parts is not None and arm_share is not None:
+            arms = hand.arm_regions(self.views, self.side, arm_share)
+        return color_points(
+            points,
+            normals,
+            self.views,
+            self.side,
+            self.cameras,
+            hands=hands,
+            parts=parts,
+            arms=arms,
+        )
+
+
+def painter(points: np.ndarray, views: Views, generated: GeneratedViews | None = None) -> Painter:
+    """The painter for a surface sampled as `points`: the panels are registered against
+    them once, and any other point of the surface is colored through the same cameras."""
     side, cameras = register_surface(points, views)
-    if generated is not None:
-        colors = color_points(points, normals, generated)
-    else:
-        hands = hand.build(points, views, side, cameras)
-        colors = color_points(points, normals, views, side, cameras, hands=hands)
-    return place(points, normals, colors, spacing), side, cameras
+    return Painter(views, side, cameras, generated)
 
 
 def to_scene(placed: Placed) -> Scene:
