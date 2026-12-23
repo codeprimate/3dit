@@ -146,7 +146,7 @@ def test_key_change_replaces_ply(cli):
 
 
 def test_foreign_ply_refused_unless_force(cli):
-    """Guards overwriting a PLY the owner made elsewhere."""
+    """Guards overwriting a PLY the user made elsewhere."""
     img = cli.image("a.png")
     foreign = cli.work / "a.ply"
     foreign.write_bytes(b"ply\nformat ascii 1.0\nend_header\n")

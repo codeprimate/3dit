@@ -480,14 +480,14 @@ class _Run:
         """Which of a sheet's saved mesh and paint this run reuses.
 
         --force reuses neither, and a new mesh takes a new paint. A paint with no tag is
-        the owner's own and always stands. A repaint is kept when the flag is left out,
+        the user's own and always stands. A repaint is kept when the flag is left out,
         so a page made after a repainted body shows the same figure; --repaint replaces
         a paint from the panels, or one painted at other settings.
 
         A paint --retouch made is paid for: it is kept as a repaint is, and under the flag
         another model or other settings replace it. A retouch starts from an unretouched
         paint, `base`, in place or set aside in `before`: any of them, or with --repaint
-        only a current repaint or the owner's."""
+        only a current repaint or the user's."""
         from threedit import atlas
 
         opts = self.options
@@ -497,7 +497,7 @@ class _Run:
             return _Saved(False, False)
         source = atlas.read_source(paint_file)
         retouched = atlas.retouch_parts(source or "")
-        # What --repaint asks for is there: a current repaint, or the owner's paint.
+        # What --repaint asks for is there: a current repaint, or the user's paint.
         settled = (C.PAINT_REPAINT, C.PAINT_OWN)
         if opts.retouch:
             wanted = atlas.retouch_parts(atlas.retouch_tag(opts.retouch_model, ""))

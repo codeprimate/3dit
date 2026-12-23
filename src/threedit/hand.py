@@ -1,6 +1,6 @@
 """Character sheets: where a panel draws the hand, and which surface points are a hand.
 
-A shape model hangs its hands a few centimetres from where a sheet draws them. On Vance's
+A shape model hangs its hands a few centimetres from where a sheet draws them. On one
 sheet the side panel draws its hand 6% of the figure's height from where the mesh's hand lands,
 while the front panel agrees to within a pixel or two, and `surface.row_warp` lines up each
 row's *outline* only: a hand against the hip sits inside the outline and keeps its error. Both

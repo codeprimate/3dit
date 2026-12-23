@@ -39,12 +39,10 @@ def scene_key(file_sha256: str, f_35mm: float) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def sheet_key(file_sha256: str, pipeline: int | None = None, paint: str | None = None) -> str:
+def sheet_key(file_sha256: str, paint: str | None = None) -> str:
     """Identify a character-sheet scene: image bytes, shape model, pipeline, file format.
-    An older `pipeline` names a scene made before the coloring last changed. `paint` is the
-    paint model's id for a repainted scene, whose colors are not the panels'."""
-    version = C.SHEET_PIPELINE_VERSION if pipeline is None else pipeline
-    text = f"sheet|{file_sha256}|{C.SHAPE_MODEL_ID}|{version}|{C.SCENE_FORMAT}"
+    `paint` is the paint model's id for a repainted scene, whose colors are not the panels'."""
+    text = f"sheet|{file_sha256}|{C.SHAPE_MODEL_ID}|{C.SHEET_PIPELINE_VERSION}|{C.SCENE_FORMAT}"
     if paint is not None:
         text += f"|{paint}"
     return hashlib.sha256(text.encode()).hexdigest()

@@ -179,7 +179,7 @@ def _reason(err: BaseException) -> str:
 class ModelCache:
     def __init__(
         self,
-        dir: Path,  # noqa: A002 - the plan's name
+        dir: Path,
         url: str = C.SHARP_MODEL_URL,
         name: str = C.MODEL_NAME,
         verify: Verify = default_verify,

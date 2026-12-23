@@ -76,7 +76,7 @@ def test_end_to_end_video(tmp_path):
 
 @pytest.mark.parametrize("fmt", ["mp4", "html"])
 def test_writes_only_the_format_and_ply(tmp_path, fmt):
-    """Guards the owner's privacy: no stray copies of their images anywhere on disk."""
+    """Guards the user's privacy: no stray copies of their images anywhere on disk."""
     home, tmp, cache, work = (tmp_path / d for d in ("home", "tmp", "cache", "work"))
     for d in (home, tmp, cache, work):
         d.mkdir()

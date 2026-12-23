@@ -2,7 +2,7 @@
 
 The mesh is the shape model's, unwrapped to one UV atlas; the paint is that atlas as an
 image. Every color a sheet's outputs show is read from the paint, so the page, the video,
-the scene and the body always agree, and the owner may edit or replace the image. A later
+the scene and the body always agree, and the user may edit or replace the image. A later
 run that finds both shapes and paints nothing.
 
 The mesh file is a plain GLB in the shape model's frame (+Y up, the front toward +Z). It
@@ -322,13 +322,13 @@ def save_paint(path: Path, rgb: np.ndarray, source: str) -> None:
 
 
 def copy_paint(paint: Path, to: Path) -> None:
-    """Copy a paint byte for byte via `.part`: the owner's own file survives exactly."""
+    """Copy a paint byte for byte via `.part`: the user's own file survives exactly."""
     with atomic(to) as part:
         part.write_bytes(paint.read_bytes())
 
 
 def read_source(path: Path) -> str | None:
-    """What painted the image, from its tag. None: no file, or the owner's own image."""
+    """What painted the image, from its tag. None: no file, or the user's own image."""
     from PIL import Image
 
     if not path.is_file():

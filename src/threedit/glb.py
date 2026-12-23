@@ -322,7 +322,7 @@ def pack(body: Body, ktx2: bytes | None = None) -> bytes:
     Indices are uint16 while every vertex fits. Every vertex attribute is float32: the only
     integer ones, the joint indices, are meant to be read as integers. Packed attributes are
     smaller but some viewers misread them — macOS Preview explodes a skinned mesh whose
-    weights are normalized uint8, which 0.1.3 shipped — so the bytes go instead into the
+    weights are normalized uint8 — so the bytes go instead into the
     mesh's own budget, where a viewer cannot misread them.
 
     The texture is a JPEG. With `ktx2` (the same texture, Basis Universal) it also carries

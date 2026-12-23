@@ -104,7 +104,7 @@ def _box_panel(mesh, azimuth, size=200, drawn=None):
 
 
 def test_a_side_panels_drawn_hand_does_not_paint_the_body():
-    """Guards the imprint Vance showed: the side panel's hand, drawn over the hip, came out on
+    """Guards the hand's imprint: the side panel's hand, drawn over the hip, came out on
     the hip (3.6% of it) and the trousers came out on the hand."""
     mesh = trimesh.creation.box([0.4, 1.6, 0.4])
     drawn = (12, 72, 26, 106)  # around the keypoints below, over the body's middle

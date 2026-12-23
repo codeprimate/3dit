@@ -40,7 +40,7 @@ def test_output_size():
 
 
 def test_make_plan_fields(scene):
-    """Guards focal scaling, frame count and the side crop drifting from the spec."""
+    """Guards focal scaling, frame count and the side crop drifting."""
     plan, capped = make_plan((scene[0], _meta(4096, 3072, 5000.0)), 6.0, 6.0)
     assert plan.height == 1536 - 2 * C.MARGIN_PX  # full height: only the margin goes
     assert 1024 <= plan.width <= 2048 - 2 * C.MARGIN_PX and plan.width % 2 == 0

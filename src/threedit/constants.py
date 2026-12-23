@@ -215,7 +215,7 @@ SHEET_OUTPUT_STAGES = {
 # The body's three rows by --size, in the same order. The first was measured on one
 # 772k-face sheet at every size: it is mostly the UV unwrap, which grows with the faces
 # (112 s of full's). Painting follows the atlas, not the faces: 19 s at 2048 px on the
-# Shark Guy sheet, 7 s at 1024 px.
+# same sheet, 7 s at 1024 px.
 SHEET_BODY_SECONDS = {
     "full": (122.0, 19.0, 6.0),
     "xl": (34.0, 19.0, 4.0),
@@ -258,9 +258,9 @@ SHEET_WARP_JAW = False  # jaw pairs: they dragged a wedge of hair down the back 
 SHEET_WARP_HANDS = True  # hand pairs: DWPose's 21 hand keypoints a side, against the trousers
 # A larger shift means a drawn style, left unwarped. Test sheets: photoreal 1.3-2%, anime 3.5%+.
 SHEET_WARP_MAX_SHIFT = 0.0275
-# A hand needs a shift a face's limit refuses (Vance: 6% against 2.75%), because a shape model
-# hangs its hands a few cm from where a sheet draws them. Warping a compact hand that far is
-# harmless: the anchors hold the arm and the body, and the fingers hold no fine detail.
+# A hand needs a shift a face's limit refuses (6% against 2.75% on one test sheet), because a
+# shape model hangs its hands a few cm from where a sheet draws them. Warping a compact hand that
+# far is harmless: the anchors hold the arm and the body, and the fingers hold no fine detail.
 SHEET_WARP_SHIFT_LIMITS = {"hand": 0.08}  # by landmark group, else SHEET_WARP_MAX_SHIFT
 SHEET_WARP_LIMIT = 0.05  # the most any lookup moves
 SHEET_WARP_REACH_PX = 2.0  # a landmark's surface point lies within this of its pixel
@@ -277,20 +277,13 @@ SHEET_HAND_SKIN_OVER_BLUE = 25  # 0-255: a drawn hand is at least this much redd
 SHEET_HAND_SKIN_MIN_RED = 110  # 0-255: and lighter than this, or it is a dark garment
 SHEET_HAND_HULL_DILATE = 0.024  # the keypoints' hull grows this far: the whole hand, no more
 # The front panel sees one side of a hand; the hand's far side is reached by growing its
-# points this far. Measured on Vance: 99.9% of the hand lies within 4 cm of them, and the
+# points this far. Measured on one sheet: 99.9% of the hand lies within 4 cm of them, and the
 # nearest hip point is 8.9 cm away.
 SHEET_HAND_POINT_REACH = 0.022
 # A drawn sleeve or cuff reaches this many times the 3D arm's median radius from its bones.
 SHEET_ARM_WIDEN = 1.3
+# Raise when a sheet's coloring changes, so saved scenes and paints are made again.
 SHEET_PIPELINE_VERSION = 10
-SCORE_WRONG_DELTA_E = 10.0  # bin/score-sheet: a point this far off the panel is plainly wrong
-# bin/score-sheet --contact (contact.py)
-CONTACT_ANGLES = 8  # views around the figure, from the front
-CONTACT_CELL_PX = 240  # each cell's width
-CONTACT_HEAD_FRACTION = 0.2  # of the figure's height, from the top: the close-up
-CONTACT_LABEL_PX = 110  # the row-label gutter
-CONTACT_LINE_PX = 18  # a text line
-CONTACT_SUFFIX = "-contact.png"  # written beside the image
 # Rig (rig.py). Lengths marked h are fractions of the figure's height.
 RIG_VIEWS = 12  # azimuths, evenly spaced from the front
 RIG_RENDER_H = 768  # px, each detection render's height
@@ -391,7 +384,6 @@ DOWNLOAD_TIMEOUT_S = 30
 DOWNLOAD_CHUNK_BYTES = 1 << 20
 
 # -f glb: a rigged sheet as Pusherbot's body model (glb.py), contract pusherbot-body 1
-BODY_CONTRACT = "pusherbot-body"
 BODY_VERSION = 1  # asset.extras.pusherbotBody
 BODY_HEIGHT_M = 1.8  # sole (the mesh's lowest point) to head_end
 # --size: the body's budget, (faces, atlas px). The contract caps triangles at 50,000 and the
@@ -421,7 +413,7 @@ BASISU_TIMEOUT_S = 300
 BODY_HEAD_TEXEL_SCALE = 2.0  # the head's texels per cm over the rest's: face 1.6-1.9x sharper
 BODY_ROUGHNESS = 0.9  # painted color, not a shiny surface; metallic is 0
 # A sheet's saved mesh and its paint (atlas.py), beside the output: a later run neither
-# shapes nor paints again, and the owner may edit or replace the paint.
+# shapes nor paints again, and the user may edit or replace the paint.
 MESH_SUFFIX = ".mesh.glb"  # the shaped mesh with its UVs, in the shape model's frame
 PAINT_SUFFIX = ".paint.png"  # the paint, as that mesh's UV atlas
 BEFORE_SUFFIX = ".before" + PAINT_SUFFIX  # the paint --retouch started from
@@ -429,13 +421,13 @@ MESH_VERSION = 1  # in the mesh's key: raise it when the mesh or its UVs are mad
 MESH_EXTRAS = "threedit"  # asset.extras: {"key": ...}
 PAINT_ATLAS_PX = 2048
 PAINT_HEAD_TEXEL_SCALE = 2.0  # as BODY_HEAD_TEXEL_SCALE: the body's face is read from these
-PAINT_TAG = "3dit"  # the PNG text naming what painted it; an image without it is the owner's
+PAINT_TAG = "3dit"  # the PNG text naming what painted it; an image without it is the user's
 PAINT_PNG_COMPRESS = 3  # zlib level: about 1 s for the atlas, a few MB over the smallest
 PAINT_NEIGHBORS = 4  # atlas texels a point blends its color from
 # What painted a paint, in its tag and in the key of a scene colored from it.
 PAINT_PANELS = f"panels/{SHEET_PIPELINE_VERSION}"
 PAINT_REPAINT_PREFIX = "repaint/"
-PAINT_OWN = "own"  # an image with no tag: the owner's
+PAINT_OWN = "own"  # an image with no tag: the user's
 # Then the model's id, RETOUCH_VERSION, RETOUCH_ON and the tag of the paint it began from.
 # The prefix is the flag's name in 0.2.0: changing it would drop paints already paid for.
 RETOUCH_PREFIX = "repaint-api/"
@@ -533,7 +525,6 @@ FFMPEG_STDERR_TAIL_BYTES = 4096
 
 # Image suffixes: a .ply's source image is looked up by these, and --output refuses them.
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif", ".tif", ".tiff")
-INPUT_SUFFIXES = (*IMAGE_SUFFIXES, ".ply")  # what a positional argument can name
 
 # Output formats (-f). Each input gets <stem>.ply and <stem>.<format>.
 FORMATS = ("html", "mp4", "webm", "ply", "glb")

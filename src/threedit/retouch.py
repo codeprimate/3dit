@@ -164,7 +164,7 @@ def _error_reason(err: urllib.error.HTTPError, key: str) -> str:
 
 
 def _failure(err: urllib.error.HTTPError, key: str) -> JobError:
-    """What a refused request means for the owner."""
+    """What a refused request means for the user."""
     if err.code == 401:
         return JobError(KEY_REFUSED)
     if err.code == 402:

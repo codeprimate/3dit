@@ -103,7 +103,7 @@ def test_the_head_gets_denser_texels_than_the_rest(ball):
 
 
 def test_a_paint_says_what_painted_it_and_an_edited_one_is_the_owners(tmp_path):
-    """Guards an owner's image mistaken for one 3dit may replace."""
+    """Guards a user's image mistaken for one 3dit may replace."""
     rgb = np.zeros((8, 8, 3), np.uint8)
     path = tmp_path / "hero.paint.png"
     assert atlas.read_source(path) is None

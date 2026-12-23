@@ -99,7 +99,7 @@ def test_clear_refuses_symlinked_cache_dir(tmp_path):
 
 
 def test_damaged_checkpoint_is_a_model_error_with_the_fix(tmp_path):
-    """Guards raw unpickler text reaching the owner for a truncated or corrupt model file."""
+    """Guards raw unpickler text reaching the user for a truncated or corrupt model file."""
     from threedit.predict import SharpPredictor
 
     cache = ModelCache(tmp_path / "models", "http://127.0.0.1:1/x", "model.pt")

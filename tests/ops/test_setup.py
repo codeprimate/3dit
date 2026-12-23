@@ -1,4 +1,4 @@
-"""The developer and install surface, run as the owner would from a clean copy."""
+"""The developer and install surface, run as the user would from a clean copy."""
 
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ def test_setup_idempotent():
 
 
 def test_uv_tool_install_runs_anywhere(clean_copy, tmp_path):
-    """Guards the way the owner actually runs 3dit: an installed uv tool, from any folder."""
+    """Guards the way the user actually runs 3dit: an installed uv tool, from any folder."""
     tools = {"UV_TOOL_DIR": str(tmp_path / "tools"), "UV_TOOL_BIN_DIR": str(tmp_path / "bin")}
     env = {**os.environ, **tools}
     install = _sh("uv", "tool", "install", str(clean_copy), cwd=tmp_path, env=env)

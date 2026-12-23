@@ -61,7 +61,7 @@ def test_size_errors_say_what_to_change(args, message):
 
 
 def test_defaults_come_from_constants():
-    """Guards defaults drifting from ADR-0004's constants."""
+    """Guards the documented defaults drifting."""
     opts, _ = cli.parse_args(["a.jpg"])
     assert (opts.angle, opts.duration, opts.focal_35mm) == (6.0, 6.0, None)
 

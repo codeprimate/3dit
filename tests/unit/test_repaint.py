@@ -168,7 +168,7 @@ def test_a_blank_view_fails_the_job_and_names_the_view(tmp_path):
 
 @gpu
 def test_out_of_memory_says_how_to_go_on(tmp_path):
-    """MLX's allocation failure must reach the owner as a fix, not a traceback."""
+    """MLX's allocation failure must reach the user as a fix, not a traceback."""
     crash = RuntimeError("[metal::malloc] Attempting to allocate 31457280000 bytes")
     with pytest.raises(JobError, match="close other apps, or run without --repaint"):
         _repainter(tmp_path, StubNet(error=crash)).views(_tripod(), [_panel(40, 100)])

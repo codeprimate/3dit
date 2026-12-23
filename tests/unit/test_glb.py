@@ -104,7 +104,7 @@ def test_indices_are_uint32_past_what_uint16_can_name():
 def test_packed_attributes_ship_as_floats():
     """Guards packing the weights or UVs again: macOS Preview explodes such a skinned body.
 
-    0.1.3 saved 16 bytes a vertex with unorm8 weights and unorm16 UVs, which
+    Packing saves 16 bytes a vertex with unorm8 weights and unorm16 UVs, which
     Blender and three.js read and Preview read as 0..255, flinging every vertex.
     """
     import trimesh

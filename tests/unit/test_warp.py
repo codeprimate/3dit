@@ -87,7 +87,7 @@ def test_gate_keeps_photoreal_shifts_and_refuses_drawn_ones():
     """Guards warping anime sheets, whose exaggerated profiles tear when moved that far."""
     assert warp.within_limit("eye", 0.02)  # photoreal test sheets: 1.3-2%
     assert not warp.within_limit("eye", 0.035)  # the least-shifted anime test sheet
-    # a hand needs far more room: Vance's sheet draws it 6% of the height from the mesh's hand.
+    # a hand needs far more room: one test sheet draws it 6% of the height from the mesh's hand.
     assert warp.within_limit("hand", 0.06)
     assert not warp.within_limit("hand", 0.30)
 

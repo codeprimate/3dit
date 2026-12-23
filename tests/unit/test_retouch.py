@@ -118,7 +118,7 @@ def _fails(match: str, canvas=CANVAS, sheet=SHEET) -> str:
 
 
 def test_a_repair_returns_the_image_its_cost_and_its_id(service):
-    """Guards a paid answer lost, or its price hidden from the owner."""
+    """Guards a paid answer lost, or its price hidden from the user."""
     got = OpenRouterRetoucher().repair(CANVAS, SHEET)
     assert np.array_equal(got.image, ANSWER)
     assert (got.cost, got.generation_id) == (0.0785, "gen-1")
@@ -222,7 +222,7 @@ def test_a_missing_or_broken_key_sends_nothing_and_is_never_shown(service, monke
     ],
 )
 def test_each_failure_says_what_to_do_and_is_not_retried(service, answer, says):
-    """Guards a retry that pays twice, and an error the owner cannot act on."""
+    """Guards a retry that pays twice, and an error the user cannot act on."""
     service.answer = answer
     _fails(says)
     assert len(service.posts) == 1
@@ -236,7 +236,7 @@ def test_a_servers_long_message_is_cut_and_never_echoes_the_key(service):
 
 
 def test_a_timeout_warns_that_the_request_may_be_billed(service, monkeypatch):
-    """Guards the owner paying again for an answer that was merely slow."""
+    """Guards the user paying again for an answer that was merely slow."""
     monkeypatch.setattr(C, "RETOUCH_TIMEOUT_S", 0.2)
     service.wait.clear()
     _fails("timed out.*may still be billed")

@@ -173,7 +173,7 @@ def test_repaint_alone_replaces_a_retouch_of_the_panels(cli):
 
 
 def test_both_flags_keep_the_owners_paint_and_pay_once(cli):
-    """Guards the owner's work repainted, or its retouch paid for on every run."""
+    """Guards the user's work repainted, or its retouch paid for on every run."""
     _run(cli)
     own = _own(cli)
     _run(cli, "--repaint", "--retouch", requests=1)
@@ -208,7 +208,7 @@ def test_the_owners_paint_is_repaired_and_survives_byte_for_byte(cli):
     own = _own(cli)
     _run(cli, "--retouch", requests=1)
     assert _read(cli, BEFORE) == own
-    # The repair edited by hand is the owner's too, but `before` already holds other work.
+    # The repair edited by hand is the user's too, but `before` already holds other work.
     _own(cli, color=(200, 10, 30))
     r = _run(cli, "--retouch", code=1)
     assert f"{BEFORE} is your own paint" in r.err and "move it" in r.err
@@ -225,7 +225,7 @@ def test_an_edited_repair_is_the_owners_and_becomes_the_next_base(cli):
 
 
 def test_a_new_mesh_drops_a_tagged_before_and_stops_on_the_owners(cli):
-    """Guards a `before` painted for another mesh being sent, or the owner's one deleted."""
+    """Guards a `before` painted for another mesh being sent, or the user's one deleted."""
     _run(cli, "--retouch", requests=1)
     own = _own(cli, BEFORE)
     (cli.work / MESH).unlink()

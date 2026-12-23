@@ -5,7 +5,7 @@ photoreal sheet the side panel's eye lands about 4.5 cm (on a 1.8 m figure) behi
 beside the front panel's eye, so at 45°, where the two blend, the figure shows two faces.
 The hands disagree far more, in the other direction: a shape model hangs them a few cm from
 where a sheet draws them, and `surface.row_warp` lines up each row's *outline* only, so a hand
-against the hip keeps its error. On Vance's sheet the side panel draws its hand 6% of the
+against the hip keeps its error. On one sheet the side panel draws its hand 6% of the
 figure's height from where the mesh's hand lands, which painted the hip with skin and the hand
 with trouser. DWPose marks 21 keypoints a hand, so each hand keypoint becomes its own pair and
 the spline holds flat over the whole hand.

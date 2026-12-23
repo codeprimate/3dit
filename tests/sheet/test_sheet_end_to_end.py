@@ -23,7 +23,7 @@ def _files(root: Path) -> list[Path]:
 
 
 def test_sheet_writes_only_its_outputs(tmp_path):
-    """Guards the owner's privacy and disk: no image copies, no foreign model caches."""
+    """Guards the user's privacy and disk: no image copies, no foreign model caches."""
     home, tmp, cache, work = (tmp_path / d for d in ("home", "tmp", "cache", "work"))
     for d in (home, tmp, cache, work):
         d.mkdir()

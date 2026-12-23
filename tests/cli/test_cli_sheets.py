@@ -75,7 +75,7 @@ def test_a_rerun_reads_the_saved_mesh_and_paint_and_loads_only_the_pose_model(cl
 
 
 def test_force_shapes_and_paints_again(cli):
-    """Guards --force keeping a mesh the owner asked to replace."""
+    """Guards --force keeping a mesh the user asked to replace."""
     src = cli.image("hero.png", "sheet_basic.png")
     assert cli.run(src).code == 0
     r = cli.run(src, "--force")
@@ -211,7 +211,7 @@ def test_sheet_that_classifies_as_too_few_bodies_is_a_photo(cli):
 
 
 def test_a_mesh_3dit_did_not_make_is_refused_for_a_sheet(cli):
-    """Guards the owner's own model, named like a saved mesh, being overwritten."""
+    """Guards the user's own model, named like a saved mesh, being overwritten."""
     src = cli.image("hero.png", "sheet_basic.png")
     (cli.work / "hero.mesh.glb").write_bytes(b"glTF, but not ours")
     r = cli.run(src)
