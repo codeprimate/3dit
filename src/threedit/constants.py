@@ -230,6 +230,9 @@ SHEET_MIRROR_TRUST = 0.5  # marks the mirrored side view in the panel list (fill
 SHEET_FACING_MARGIN = 0.03  # silhouette IoU gap needed to overrule the toes test
 SHEET_SILHOUETTE_PX = 256  # height of the raster registration compares
 SHEET_FACING_POWER = 2  # a view's weight on a point: facing to this power
+# Depth cells on a side, odd, that may hide a point. 3 closes the gaps between points; 5 also
+# keeps a point off paint that spills a few pixels past the hand in front of it.
+SHEET_DEPTH_NEIGHBORHOOD = 5
 SHEET_FILL_TRUST = 0.05  # a point the views weigh less than this leans on its neighbors
 SHEET_FILL_NEIGHBORS = 16  # known points a hidden one looks at
 SHEET_MIRROR_FADE = 0.3  # the mirrored side fades out as the real views' weight nears this
@@ -275,7 +278,7 @@ SHEET_HAND_HULL_DILATE = 0.024  # the keypoints' hull grows this far: the whole 
 SHEET_HAND_POINT_REACH = 0.022
 # A drawn sleeve or cuff reaches this many times the 3D arm's median radius from its bones.
 SHEET_ARM_WIDEN = 1.3
-SHEET_PIPELINE_VERSION = 9
+SHEET_PIPELINE_VERSION = 10
 SCORE_WRONG_DELTA_E = 10.0  # bin/score-sheet: a point this far off the panel is plainly wrong
 # bin/score-sheet --contact (contact.py)
 CONTACT_ANGLES = 8  # views around the figure, from the front
@@ -507,7 +510,8 @@ PAINT_MODEL_ID = (
     f"hunyuan3d-paint-2.1-mlx-55f8bee/{PAINT_UNET_NAME}"
     f"/{REPAINT_VIEW_PX}px-{REPAINT_STEPS}steps-g{REPAINT_GUIDANCE}-head"
 )
-PAINT_REPAINT = f"{PAINT_REPAINT_PREFIX}{PAINT_MODEL_ID}"  # a paint's tag: see PAINT_PANELS
+# A repaint's tag: see PAINT_PANELS. The version covers how the views are put on the mesh.
+PAINT_REPAINT = f"{PAINT_REPAINT_PREFIX}{PAINT_MODEL_ID}/{SHEET_PIPELINE_VERSION}"
 # The normal and position maps are drawn this large and downsized to the view size, as
 # upstream does: a map drawn at the view size differs (at 512 px, in 18.5% of its pixels).
 REPAINT_MAP_PX = 2048

@@ -352,6 +352,10 @@ def project(
     cells = np.where(inside, (vi // cell) * gw + ui // cell, 0)
     zbuf = np.full((h // cell + 1) * gw, -np.inf)
     np.maximum.at(zbuf, cells[inside], p[inside, 2])
+    # The points leave pinholes (an atlas has none between its charts): each cell takes the
+    # nearest depth around it, or a hip reads the hand it is behind and the fill spreads it.
+    around = C.SHEET_DEPTH_NEIGHBORHOOD
+    zbuf = ndimage.maximum_filter(zbuf.reshape(-1, gw), size=around, mode="nearest").reshape(-1)
     if height is None:
         height = p[:, 1].max() - p[:, 1].min()
     visible = inside & (p[:, 2] >= zbuf[cells] - 0.01 * height)

@@ -172,6 +172,21 @@ def test_a_hidden_hip_is_filled_from_the_body_not_the_glove():
     assert np.allclose(filled, [0.8, 0, 0])
 
 
+def test_a_hip_does_not_read_the_hand_through_a_gap_in_its_points():
+    """Guards skin on the hip: an atlas has no texels between its charts, and one hip point
+    that reads the hand through such a gap is spread over the whole hidden hip."""
+    line = np.linspace(-0.5, 0.5, 201)
+    x, y = (g.ravel() for g in np.meshgrid(line, line))
+    hip = np.stack([x, y, np.zeros_like(x)], axis=1)
+    hand = hip[np.abs(x) > 0.012] + [0, 0, 0.3]  # a seam down the middle, wider than a depth cell
+    points = np.concatenate([hand, hip])
+    normals = np.tile([0.0, 0, 1], (len(points), 1))
+    panel = np.full((400, 400, 4), 255, np.uint8)
+    seen = surface.project(points, normals, panel, 0.0, None).weight > 0
+    assert seen[: len(hand)].mean() > 0.9
+    assert not seen[len(hand) :].any()
+
+
 def test_a_drawn_second_side_paints_its_own_side(views):
     """Guards the fourth panel being ignored for the mirrored side, or landing on the seen one."""
     mesh, v = views
