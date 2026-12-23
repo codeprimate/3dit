@@ -86,20 +86,16 @@ One character, head to toe, on a plain background, in this order:
 └──────────────────────────────────────┘
 ```
 
-No sheet yet? [Make one](#make-a-sheet-from-a-picture), or try [this one](examples/abe-lincoln-sheet.png), and see [the model it made](examples/abe-lincoln.glb) with `--repaint --retouch -f glb --size m`.
+No sheet yet? Try [the Lincoln sheet](examples/abe-lincoln-sheet.png), or [make your own with its prompt](#how-the-example-sheet-was-made). It became [this model](examples/abe-lincoln.glb) with `--repaint --retouch -f glb --size m`.
 
 Extra drawings, such as a face close-up or a sword, are fine: 3dit ignores them. If your sheet shows both sides, 3dit uses both.
 
-### Make a sheet from a picture
+### How the example sheet was made
 
-An image model can draw the sheet for you. The Lincoln sheet came from Google's Nano Banana 3 with the prompt below.
-
-1. Attach a picture of your character.
-2. Paste the prompt, and put your character's name in the last line.
-3. Check the result before you use it: four full-body views in the right order, with the two sides facing opposite ways.
+[The Lincoln sheet](examples/abe-lincoln-sheet.png) in this repo was made with Google's Nano Banana 3, using this exact prompt:
 
 <details>
-<summary><b>Show the prompt</b></summary>
+<summary><b>The prompt that made the Lincoln sheet</b></summary>
 
 ```text
 3D MESH REFERENCE SHEET, to be used for modeling a game character. Precision and consistency matter more than drama. Style of a high-end 3D animated feature film.
@@ -114,6 +110,8 @@ Lighting: neutral, flat, diffuse ambient light from all directions. No shadows, 
 ```
 
 </details>
+
+To make a sheet of your own character, attach a picture of it and change the name in the last line. Then check that the four views came out in the right order.
 
 ### Make the figure
 
