@@ -6,3 +6,7 @@ __pycache__/
 .ruff_cache/
 .DS_Store
 .coverage
+# Share the project's agents; keep everything else in .claude local.
+!.claude/
+.claude/*
+!.claude/agents/

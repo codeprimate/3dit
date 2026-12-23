@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Try a 3dit page's controls and save pictures of it from every side.
+set -euo pipefail
+
+usage() {
+  cat <<'H'
+Usage: bin/look PAGE.html FOLDER
+
+Opens a page 3dit made in Google Chrome, unseen. Presses every control, then saves
+views.png and, for a character, face.png, hands.png and poses.png in FOLDER.
+Each picture is labeled with its angle: 0 is the front, 90 the character's left side.
+Exit codes: 0 all controls work, 1 a problem was found, 2 usage error.
+H
+}
+case "${1:-}" in -h|--help) usage; exit 0 ;; esac
+[ $# -eq 2 ] && [ -f "$1" ] || { usage >&2; exit 2; }
+mkdir -p "$2"
+page="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+out="$(cd "$2" && pwd)"
+cd "$(dirname "$0")/.."
+exec uv run --quiet --with playwright python tests/look.py "$page" "$out"
