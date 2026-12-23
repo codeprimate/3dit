@@ -5,9 +5,13 @@
 - **Any photo or artwork** becomes a 3D scene. Drag to look around the subject, or save a video that sways gently around it.
 - **A character sheet** (one character drawn from the front, side and back) becomes a complete 3D figure. Turn it all the way around, watch it move, or take it into Blender or a game.
 
-![A character sheet of Abraham Lincoln, and the 3D figure 3dit made from it, turning full circle](docs/demo.webp)
+![An 1865 photograph of Abraham Lincoln, and the 3D scene 3dit made from it, swaying side to side](docs/demo-photo.webp)
 
-<sub>A character sheet and the model 3dit made from it. Both are in [examples](examples).</sub>
+<sub>One photo from 1865, and the 3D scene 3dit made from it. Made with `--angle 8`.</sub>
+
+![A character sheet of Abraham Lincoln, and the 3D figure 3dit made from it, turning full circle](docs/demo-sheet.webp)
+
+<sub>A character sheet, and the model 3dit made from it. All the originals are in [examples](examples).</sub>
 
 ## Get started
 
@@ -33,6 +37,8 @@ If your terminal can't find `3dit` afterwards, run `uv tool update-shell` and op
 ```bash
 3dit portrait.png
 ```
+
+No picture handy? Use the Lincoln photo: `3dit 3dit/examples/abe-lincoln.jpg`. Its page lands in the same folder.
 
 The first run downloads a 2.8 GB model, once. After that, a picture takes about 15 seconds on an M1 Max. When it finishes, you'll see a line like this:
 
@@ -74,21 +80,14 @@ To swing wider and for longer, replacing the first video:
 
 ### What your sheet should look like
 
-One character, head to toe, on a plain background, in this order:
+![The Lincoln sheet, its four views labelled front, side, other side and back](docs/sheet-layout.webp)
 
-```
-┌──────────────────────────────────────┐
-│      O            O            O     │
-│     /|\           |)          /|\    │
-│     / \           |\          / \    │
-│                                      │
-│    FRONT         SIDE         BACK   │
-└──────────────────────────────────────┘
-```
+- **One character, head to toe,** with space between the views.
+- **Front first, then side, then back.** The second side is optional: 3dit mirrors the first if it's missing.
+- **A plain or transparent background.**
+- **Extra drawings are fine.** 3dit ignores a face close-up or a sword.
 
-No sheet yet? Try [the Lincoln sheet](examples/abe-lincoln-sheet.png), or [make your own with its prompt](#how-the-example-sheet-was-made). It became [this model](examples/abe-lincoln.glb) with `--repaint --retouch -f glb --size m`.
-
-Extra drawings, such as a face close-up or a sword, are fine: 3dit ignores them. If your sheet shows both sides, 3dit uses both.
+No sheet yet? Try [this one](examples/abe-lincoln-sheet.png), or [make your own with its prompt](#how-the-example-sheet-was-made). It became [this model](examples/abe-lincoln.glb) with `--repaint --retouch -f glb --size m`.
 
 ### How the example sheet was made
 
@@ -187,7 +186,7 @@ Start with `3dit doctor`. It checks your Mac and tells you how to fix what's mis
 | What happened | What to do |
 |---|---|
 | `exists · --force replaces it` | 3dit never overwrites a result. Delete the old file, or add `--force` |
-| A character sheet was treated as a photo | Check the layout above, then add `--as sheet` |
+| A character sheet was treated as a photo | Check [the layout](#what-your-sheet-should-look-like), then add `--as sheet` |
 | A photo was treated as a character sheet | Add `--as photo` |
 | `out of GPU memory` | Close other apps, or use a smaller picture |
 | `model file is damaged` | Run `3dit models refresh` |
