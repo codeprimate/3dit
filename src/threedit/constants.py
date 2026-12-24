@@ -302,32 +302,12 @@ RIG_HAND_RADIUS = 0.04  # h: the hand's search cylinder
 RIG_HAND_BACK = 0.85  # hand_end sits this share of the way to the hand's far point
 RIG_HAND_SNAP = 0.03  # h
 RIG_HEAD_END_MIN = 0.05  # h: head_end at least this far above the ears
-RIG_MAX_ERR = 0.02  # h: a gated keypoint's median reprojection error
-# Hips sit under clothing, and detectors place them loosely: the worst keypoint on most test
-# sheets (1.2-2.0% h). On a heavy figure in a long jacket they drift with the view angle
-# (3.9% h on a correct rig). Scattered detections miss by many times this.
-RIG_MAX_ERR_HIPS = 0.045  # h
-# A sleeve hides the elbow and a mitten the wrist, the way clothing hides a hip: on a heavy
-# figure in a loose coat both drift to 3.2% h on a correct, level and symmetric rig, while
-# the shoulder, knee, ankle and neck keep to 1.2-1.9%.
-RIG_MAX_ERR_ARMS = 0.04  # h: elbows and wrists
-# Straight trousers hide a knee the way a jacket hides a hip: the shape model's leg is a smooth
-# tube with no knee in it. On a heavy figure in a suit the knee keypoints scatter with the view
-# (r_knee 2.38% h, 4-24 px per view, plus two back views where both knees land near the shoe and
-# the outlier round drops them), while the joint itself is level, 3.8% apart from its pair at
-# worst and inside the mesh. Every other correct knee measured holds under 2% h.
-RIG_MAX_ERR_KNEES = 0.03  # h
-# A padded robe hides a shoulder the way a jacket hides a hip: the shape model has no robe, so
-# the drawn shoulder sits on the fleece, and the detector's keypoint drifts with the view (3-27
-# px per view on a round figure in a fluffy pink robe, 13.1 and 11.1 px at 2.01 and 1.71% h),
-# while the joint itself sits level (both shoulders at y 0.131 of the mesh's height), 3.7% apart
-# from its pair at worst and inside the mesh. Every other correct shoulder measured holds under
-# 1.6% h.
-RIG_MAX_ERR_SHOULDERS = 0.025  # h
-# A collar and hair hide the neck on the same figures, where a raised shoulder and a sunk head
-# leave it no silhouette: 14.9 px (2.29% h) on the robe figure, scattered 3-21 px per view, and
-# 12.9 px (1.98% h) on the suit figure, against 6.3 px (0.97% h) on a Santa in a fur collar.
-RIG_MAX_ERR_NECK = 0.028  # h
+# h: a gated keypoint's median reprojection error. One limit for every joint: which joint
+# scatters most depends on the costume (hips under a jacket, shoulders and ankles in plate
+# armor), and its solved position holds because the views average out. Over 15 sheets of all
+# builds the worst joint of a correct rig measured 0.9-3.6% h. The same detections with 25 px
+# of noise added measured 5.3% h or more, and shuffled ones 32% or more.
+RIG_MAX_ERR = 0.045
 RIG_MIN_VIEWS = 4  # views each limb keypoint must be used in
 RIG_SYMMETRY = 0.2  # left and right bone lengths may differ by this share
 RIG_SOLVE_FACES = 60_000  # bone weights are solved on a copy simplified to this many faces

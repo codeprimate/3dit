@@ -177,76 +177,17 @@ def test_each_gate_check_fails_alone(figure, change, expected):
     assert reason is not None and reason.startswith(expected)
 
 
-def test_hips_get_a_looser_error_limit_than_limbs(figure):
-    """Guards a correct rig failing on a hip, which detectors place loosely under clothing."""
+@pytest.mark.parametrize("key", rig.GATED_KEYS)
+def test_every_joint_shares_one_error_limit(figure, key):
+    """Guards a correct rig failing on whichever joint its costume hides: plate armor scatters
+    a shoulder by 3.6% of the height, and noisy detections start at 5.3%."""
     joints = rig.build(figure, TRUE)
     px = C.RIG_RENDER_H * C.RIG_FIGURE_SHARE
-    between = (C.RIG_MAX_ERR + C.RIG_MAX_ERR_HIPS) / 2 * px  # past a limb's limit, within a hip's
     err, n = np.full(26, 2.0), np.full(26, 12)
-    err[rig.KEY["r_hip"]] = between
+    err[rig.KEY[key]] = 0.036 * px
     assert rig.gate(figure, joints, err, n) is None
-    err[rig.KEY["r_hip"]] = 1.2 * C.RIG_MAX_ERR_HIPS * px
-    assert (rig.gate(figure, joints, err, n) or "").startswith("r_hip: reprojection error")
-    err[rig.KEY["r_hip"]], err[rig.KEY["l_ankle"]] = 2.0, between
-    assert (rig.gate(figure, joints, err, n) or "").startswith("l_ankle: reprojection error")
-
-
-def test_knees_get_a_looser_error_limit_than_an_ankle(figure):
-    """Guards a correct knee failing on straight trousers, which leave it no silhouette."""
-    joints = rig.build(figure, TRUE)
-    px = C.RIG_RENDER_H * C.RIG_FIGURE_SHARE
-    between = (C.RIG_MAX_ERR + C.RIG_MAX_ERR_KNEES) / 2 * px  # past an ankle's, within a knee's
-    err, n = np.full(26, 2.0), np.full(26, 12)
-    err[rig.KEY["l_knee"]] = between
-    assert rig.gate(figure, joints, err, n) is None
-    err[rig.KEY["l_knee"]] = 1.2 * C.RIG_MAX_ERR_KNEES * px
-    assert (rig.gate(figure, joints, err, n) or "").startswith("l_knee: reprojection error")
-    err[rig.KEY["l_knee"]], err[rig.KEY["r_ankle"]] = 2.0, between
-    assert (rig.gate(figure, joints, err, n) or "").startswith("r_ankle: reprojection error")
-
-
-def test_shoulders_get_a_looser_error_limit_than_an_ankle(figure):
-    """Guards a correct shoulder failing under a padded robe, which leaves it no silhouette."""
-    joints = rig.build(figure, TRUE)
-    px = C.RIG_RENDER_H * C.RIG_FIGURE_SHARE
-    between = (C.RIG_MAX_ERR + C.RIG_MAX_ERR_SHOULDERS) / 2 * px  # past an ankle's, within a
-    err, n = np.full(26, 2.0), np.full(26, 12)
-    err[rig.KEY["l_shoulder"]] = between
-    assert rig.gate(figure, joints, err, n) is None
-    err[rig.KEY["l_shoulder"]] = 1.2 * C.RIG_MAX_ERR_SHOULDERS * px
-    assert (rig.gate(figure, joints, err, n) or "").startswith("l_shoulder: reprojection error")
-    err[rig.KEY["l_shoulder"]], err[rig.KEY["r_ankle"]] = 2.0, between
-    assert (rig.gate(figure, joints, err, n) or "").startswith("r_ankle: reprojection error")
-
-
-def test_a_neck_gets_a_looser_error_limit_than_an_ankle(figure):
-    """Guards a correct neck failing inside a collar, where the detector has no silhouette."""
-    joints = rig.build(figure, TRUE)
-    px = C.RIG_RENDER_H * C.RIG_FIGURE_SHARE
-    between = (C.RIG_MAX_ERR + C.RIG_MAX_ERR_NECK) / 2 * px  # past an ankle's, within a neck's
-    err, n = np.full(26, 2.0), np.full(26, 12)
-    err[rig.KEY["neck"]] = between
-    assert rig.gate(figure, joints, err, n) is None
-    err[rig.KEY["neck"]] = 1.2 * C.RIG_MAX_ERR_NECK * px
-    assert (rig.gate(figure, joints, err, n) or "").startswith("neck: reprojection error")
-    err[rig.KEY["neck"]], err[rig.KEY["l_ankle"]] = 2.0, between
-    assert (rig.gate(figure, joints, err, n) or "").startswith("l_ankle: reprojection error")
-
-
-def test_arms_get_a_looser_error_limit_than_an_ankle(figure):
-    """Guards a correct rig failing on an elbow or wrist, which a sleeve and a mitten hide."""
-    joints = rig.build(figure, TRUE)
-    px = C.RIG_RENDER_H * C.RIG_FIGURE_SHARE
-    between = (C.RIG_MAX_ERR + C.RIG_MAX_ERR_ARMS) / 2 * px  # past an ankle's, within an arm's
-    err, n = np.full(26, 2.0), np.full(26, 12)
-    err[rig.KEY["l_elbow"]] = between
-    assert rig.gate(figure, joints, err, n) is None
-    err[rig.KEY["l_elbow"]] = 1.2 * C.RIG_MAX_ERR_ARMS * px
-    assert (rig.gate(figure, joints, err, n) or "").startswith("l_elbow: reprojection error")
-    err[rig.KEY["l_elbow"]], err[rig.KEY["r_wrist"]] = 2.0, between
-    assert rig.gate(figure, joints, err, n) is None  # a wrist sits under the mittens too
-    err[rig.KEY["r_wrist"]], err[rig.KEY["r_ankle"]] = 2.0, between
-    assert (rig.gate(figure, joints, err, n) or "").startswith("r_ankle: reprojection error")
+    err[rig.KEY[key]] = 0.053 * px
+    assert (rig.gate(figure, joints, err, n) or "").startswith(f"{key}: reprojection error")
 
 
 def _fake_detector(mesh, keypoints):

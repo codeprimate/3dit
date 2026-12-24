@@ -50,16 +50,6 @@ LIMB_KEYS = tuple(
     f"{s}_{k}" for s in ("l", "r") for k in ("shoulder", "elbow", "wrist", "hip", "knee", "ankle")
 )
 GATED_KEYS = (*LIMB_KEYS, "neck")
-# A loose limit for the joints cloth hides, keyed by the joint's last word. Every other gated
-# joint sits at a silhouette the detector sees, and keeps C.RIG_MAX_ERR.
-ERROR_LIMITS = {
-    "shoulder": C.RIG_MAX_ERR_SHOULDERS,
-    "elbow": C.RIG_MAX_ERR_ARMS,
-    "wrist": C.RIG_MAX_ERR_ARMS,
-    "hip": C.RIG_MAX_ERR_HIPS,
-    "knee": C.RIG_MAX_ERR_KNEES,
-    "neck": C.RIG_MAX_ERR_NECK,
-}
 BONE_PAIRS = (("shoulder", "elbow"), ("elbow", "wrist"), ("hip", "knee"), ("knee", "ankle"))
 
 
@@ -298,12 +288,11 @@ def build(mesh: trimesh.Trimesh, X: np.ndarray) -> np.ndarray:
 
 def gate(mesh: trimesh.Trimesh, joints: np.ndarray, err: np.ndarray, n: np.ndarray) -> str | None:
     """Why this skeleton should not ship, or None when it passes every check."""
-    px = C.RIG_RENDER_H * C.RIG_FIGURE_SHARE
-    limits = {k: ERROR_LIMITS.get(k.split("_")[-1], C.RIG_MAX_ERR) * px for k in GATED_KEYS}
+    limit = C.RIG_MAX_ERR * C.RIG_RENDER_H * C.RIG_FIGURE_SHARE
     for name in GATED_KEYS:
         e = err[KEY[name]]
-        if not np.isfinite(e) or e > limits[name]:
-            return f"{name}: reprojection error {e:.1f} px (limit {limits[name]:.1f})"
+        if not np.isfinite(e) or e > limit:
+            return f"{name}: reprojection error {e:.1f} px (limit {limit:.1f})"
     for name in LIMB_KEYS:
         if n[KEY[name]] < C.RIG_MIN_VIEWS:
             return f"{name}: seen in {n[KEY[name]]} views (need {C.RIG_MIN_VIEWS})"
@@ -318,7 +307,7 @@ def gate(mesh: trimesh.Trimesh, joints: np.ndarray, err: np.ndarray, n: np.ndarr
         right = np.linalg.norm(joints[JOINT[f"r_{b}"]] - joints[JOINT[f"r_{a}"]])
         if abs(left - right) > C.RIG_SYMMETRY * max(left, right):
             return f"{a}-{b} bones differ: {left:.3f} left, {right:.3f} right"
-    worst = max(GATED_KEYS, key=lambda k: err[KEY[k]] / limits[k])
+    worst = max(GATED_KEYS, key=lambda k: err[KEY[k]])
     sym = max(
         abs(
             np.linalg.norm(joints[JOINT[f"l_{b}"]] - joints[JOINT[f"l_{a}"]])
@@ -332,7 +321,7 @@ def gate(mesh: trimesh.Trimesh, joints: np.ndarray, err: np.ndarray, n: np.ndarr
         "worst left/right bone mismatch %.0f%% (limit %.0f%%)",
         worst,
         err[KEY[worst]],
-        limits[worst],
+        limit,
         min(n[KEY[k]] for k in LIMB_KEYS),
         C.RIG_MIN_VIEWS,
         100 * sym,
