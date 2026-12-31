@@ -571,7 +571,7 @@ def disc_quaternions(normals: np.ndarray) -> np.ndarray:
     return np.concatenate([np.cos(half)[:, None], axis * np.sin(half)[:, None]], axis=1)
 
 
-def _quat_to_mat(q: np.ndarray) -> np.ndarray:
+def quat_to_mat(q: np.ndarray) -> np.ndarray:
     w, x, y, z = q.T
     return np.stack(
         [
@@ -583,7 +583,7 @@ def _quat_to_mat(q: np.ndarray) -> np.ndarray:
     )
 
 
-def _mat_to_quat(m: np.ndarray) -> np.ndarray:
+def mat_to_quat(m: np.ndarray) -> np.ndarray:
     w = np.sqrt(np.maximum(0, 1 + m[:, 0, 0] + m[:, 1, 1] + m[:, 2, 2])) / 2
     x = np.sqrt(np.maximum(0, 1 + m[:, 0, 0] - m[:, 1, 1] - m[:, 2, 2])) / 2
     y = np.sqrt(np.maximum(0, 1 - m[:, 0, 0] + m[:, 1, 1] - m[:, 2, 2])) / 2
@@ -619,10 +619,31 @@ class Placed:
 
     def mesh_normals(self) -> np.ndarray:
         """Each disc's normal in the mesh frame: the quaternion's z axis, turned back."""
-        return _quat_to_mat(self.quats)[:, :, 2] @ TO_CAMERA
+        return quat_to_mat(self.quats)[:, :, 2] @ TO_CAMERA
 
 
 TO_CAMERA = np.diag([1.0, -1.0, -1.0])  # mesh (+Y up, front +Z) to OpenCV, front toward -z
+
+
+@dataclass(frozen=True)
+class Framing:
+    """The camera that holds a turning figure: SHEET_HEIGHT tall, centered on the origin."""
+
+    depth: float  # the turning axis, distance from the camera
+    width: int
+    height: int
+    focal_px: float
+
+
+def frame(local: np.ndarray) -> Framing:
+    """Frame `local` points (y vertical, centered, SHEET_HEIGHT tall) for a whole turn."""
+    radius = float(np.sqrt(local[:, 0] ** 2 + local[:, 2] ** 2).max()) * C.SHEET_FRAME_MARGIN
+    half_h = C.SHEET_HEIGHT / 2 * C.SHEET_FRAME_MARGIN
+    tan = np.tan(np.radians(C.SHEET_FOV_DEG) / 2)
+    depth = half_h / tan + radius  # the nearest point of the turning cylinder fits the frame
+    focal = C.SHEET_RESOLUTION_H / 2 / tan
+    width = max(2, 2 * round(focal * radius / (depth - radius)))
+    return Framing(float(depth), int(width), C.SHEET_RESOLUTION_H, float(focal))
 
 
 def place(points: np.ndarray, normals: np.ndarray, colors: np.ndarray, spacing: float) -> Placed:
@@ -631,27 +652,22 @@ def place(points: np.ndarray, normals: np.ndarray, colors: np.ndarray, spacing: 
     k = C.SHEET_HEIGHT / max(hi[1] - lo[1], 1e-9)
     center = (lo + hi) / 2
     local = (points - center) * k @ TO_CAMERA.T
-    radius = float(np.sqrt(local[:, 0] ** 2 + local[:, 2] ** 2).max()) * C.SHEET_FRAME_MARGIN
-    half_h = C.SHEET_HEIGHT / 2 * C.SHEET_FRAME_MARGIN
-    tan = np.tan(np.radians(C.SHEET_FOV_DEG) / 2)
-    depth = half_h / tan + radius  # the nearest point of the turning cylinder fits the frame
-    focal = C.SHEET_RESOLUTION_H / 2 / tan
-    width = max(2, 2 * round(focal * radius / (depth - radius)))
-    rot = TO_CAMERA @ _quat_to_mat(disc_quaternions(normals))
+    view = frame(local)
+    rot = TO_CAMERA @ quat_to_mat(disc_quaternions(normals))
     s = spacing * k
     scales = np.tile(
         [s * C.SHEET_DISC_RADIUS, s * C.SHEET_DISC_RADIUS, s * C.SHEET_DISC_THICKNESS],
         (len(points), 1),
     )
     return Placed(
-        means=local + np.array([0.0, 0.0, depth]),
+        means=local + np.array([0.0, 0.0, view.depth]),
         scales=scales,
-        quats=_mat_to_quat(rot),
+        quats=mat_to_quat(rot),
         colors=colors,
-        depth=float(depth),
-        width=int(width),
-        height=C.SHEET_RESOLUTION_H,
-        focal_px=float(focal),
+        depth=view.depth,
+        width=view.width,
+        height=view.height,
+        focal_px=view.focal_px,
         center=center,
         scale=float(k),
     )

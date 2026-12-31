@@ -33,6 +33,7 @@ from threedit.contracts import (
     Job,
     JobError,
     Landmarks,
+    ObjectModel,
     Options,
     PersonDetector,
     PoseDetector,
@@ -80,11 +81,12 @@ MPS_MISSING = "MPS is not available; 3dit needs an Apple Silicon Mac with macOS 
 SMEAR_WARNING = "edges may smear at this angle; try a lower --angle"
 
 HELP = """3dit turns a photo into a 3D scene you can look around, or a video that swings around it.
-A character sheet becomes a full figure you can turn all the way around.
+A character sheet becomes a full figure you can turn all the way around. So does one
+photo of an object, with --as object.
 
 Usage
   3dit [-f FORMAT] [options] IMAGE...
-  3dit edit MODEL.glb [--height METERS] [-o PATH]
+  3dit edit MODEL [--height METERS] [-o PATH]
   3dit doctor | models [clear --yes | refresh]
 
   Each IMAGE gets IMAGE.ply (the 3D scene, reused on later runs) and IMAGE.FORMAT.
@@ -108,11 +110,17 @@ Options
   --duration SEC      video loop length, 2–30 [6]
   --focal MM          35 mm-equivalent focal length [EXIF, else 50]; photos only
   --as sheet|photo    treat every image as a character sheet, or as a photo [detect]
+  --as object         experimental: make the whole object in each image, back included
+                      (html, mp4, webm or ply; the first use downloads 5.4 GB). One
+                      object on a plain background works best. It is stood on
+                      its base when the photo looks down on it. Small faces
+                      come out rough
   --size SIZE         glb only: the model's faces and texture [l]
                         s 8k, m 20k: 1024 px      l 40k: 2048 px
                         xl 100k, full 500k: 2048 px, past Pusherbot's 50k cap
-  --height METERS     glb only: how tall the model is, soles to the top of the head,
-                      0.1–10 [1.8]. Pusherbot loads 1.5–2.1 and scales them all to 1.8
+  --height METERS     how tall the model is [1.8]. -f glb: 0.1–10, soles to the top of the
+                      head; Pusherbot loads 1.5–2.1 and scales them all to 1.8.
+                      --as object -f ply: 0.01–100, its lowest point to its highest
   --repaint           sheets only: color the figure from six views a paint model draws
                       of it, not from the panels (slow, a cleanup pass; the first use
                       downloads 6.4 GB). The paint is kept: see the sheet's files
@@ -133,9 +141,9 @@ an output again at another --size or --height, delete that output alone.
   --verbose           debug logs and tracebacks
   --version, -h, --help
 
-3dit edit changes a finished -f glb model, with no sheet needed. --height scales it in
-place, or into a copy with -o. Without --height it prints the model's height,
-triangles and texture.
+3dit edit changes a finished -f glb model, or an object's .ply, with no image needed.
+--height scales it in place, or into a copy with -o. Without --height it prints the
+model's height, triangles and texture, or the object's height and splats.
 
 Exit: 0 done · 1 an image failed · 2 usage error · 130 interrupted"""
 
@@ -151,6 +159,7 @@ SheetTool = (
     | Upscaler
     | PoseDetector
     | Repainter
+    | ObjectModel
 )
 # (kind, its cache): a kind in C.TOOL_MODELS gets its caches as a tuple, in that order.
 SheetFactory = Callable[[str, ModelCache | tuple[ModelCache, ...]], SheetTool]
@@ -160,15 +169,21 @@ SHEET_MODEL_TEXT = C.SHEET_MODEL_TEXT
 NOT_A_SHEET = "found {n} full-body views; a sheet needs front, side and rear, left to right"
 GLB_NEEDS_SHEET = "-f glb needs a character sheet; this image is a photo"
 GLB_NOT_RIGGED = "not rigged ({reason}); -f glb needs a rigged sheet"
+GLB_FROM_KIND = "-f glb needs a character sheet; drop --as {kind}"
 SIZE_NEEDS_GLB = "--size needs -f glb; it sets the model's faces and texture"
 SIZE_UNKNOWN = f"--size must be one of {', '.join(C.BODY_SIZES)}"
-HEIGHT_NEEDS_GLB = "--height needs -f glb; it sets how tall the model is, in meters"
+HEIGHT_NEEDS_FILE = (
+    "--height needs -f glb, or --as object with -f ply; it sets how tall the model is, in "
+    "meters (pages and videos fit any size to the frame)"
+)
 HEIGHT_PAST_GAME = "Pusherbot will reject this body: {got:.2f} m by its measure, not {lo:g}–{hi:g}"
-EDIT_WHAT = "give one model to edit: 3dit edit MODEL.glb [--height METERS] [-o PATH]"
+EDIT_WHAT = "give one model to edit: 3dit edit MODEL [--height METERS] [-o PATH]"
+EDIT_NOT_OBJECT = "{name} is not an object's scene; edit changes a .ply made with --as object"
+EDIT_DAMAGED_PLY = "{name} is damaged; make it again with --as object -f ply --force"
 EDIT_NOTHING = "-o needs a change to write; add --height METERS"
 SHEET_EXISTS = "{name} exists · delete it to make it again; --force also shapes and paints again"
-REPAINT_NEEDS_SHEET = "--repaint paints character sheets; drop --as photo or --repaint"
-RETOUCH_NEEDS_SHEET = "--retouch works on character sheets; drop --as photo or --retouch"
+REPAINT_NEEDS_SHEET = "--repaint paints character sheets; drop --as {kind} or --repaint"
+RETOUCH_NEEDS_SHEET = "--retouch works on character sheets; drop --as {kind} or --retouch"
 RETOUCH_MODEL_ALONE = "--retouch-model needs --retouch"
 RETOUCH_MODEL_ID = "--retouch-model must look like maker/model, as on openrouter.ai/models"
 RETOUCH_PHOTO = "--retouch ignored: this image is a photo, not a character sheet"
@@ -234,11 +249,11 @@ def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
     if ns.focal is not None:
         opts["focal_35mm"] = _range_arg("--focal", ns.focal, C.FOCAL_RANGE)
     if ns.as_kind is not None:
-        if ns.as_kind.lower() not in ("sheet", "photo"):
-            raise UsageError("--as must be sheet or photo")
+        if ns.as_kind.lower() not in ("sheet", "photo", "object"):
+            raise UsageError("--as must be sheet, photo or object")
         opts["as_kind"] = ns.as_kind.lower()
-        if opts["as_kind"] == "photo" and fmt == "glb":
-            raise UsageError("-f glb needs a character sheet; drop --as photo")
+        if opts["as_kind"] != "sheet" and fmt == "glb":
+            raise UsageError(GLB_FROM_KIND.format(kind=opts["as_kind"]))
     if ns.size is not None:
         if fmt != "glb":
             raise UsageError(SIZE_NEEDS_GLB)
@@ -246,13 +261,16 @@ def parse_args(argv: list[str]) -> tuple[Options | None, str | None]:
             raise UsageError(SIZE_UNKNOWN)
         opts["size"] = ns.size.lower()
     if ns.height is not None:
-        if fmt != "glb":
-            raise UsageError(HEIGHT_NEEDS_GLB)
-        opts["height"] = _range_arg("--height", ns.height, C.BODY_HEIGHT_RANGE, " meters")
-    if ns.repaint and opts.get("as_kind") == "photo":
-        raise UsageError(REPAINT_NEEDS_SHEET)
-    if ns.retouch and opts.get("as_kind") == "photo":
-        raise UsageError(RETOUCH_NEEDS_SHEET)
+        an_object = opts.get("as_kind") == "object" and fmt == "ply"
+        if fmt != "glb" and not an_object:
+            raise UsageError(HEIGHT_NEEDS_FILE)
+        span = C.OBJECT_HEIGHT_RANGE if an_object else C.BODY_HEIGHT_RANGE
+        opts["height"] = _range_arg("--height", ns.height, span, " meters")
+    kind = opts.get("as_kind", "sheet")
+    if ns.repaint and kind != "sheet":
+        raise UsageError(REPAINT_NEEDS_SHEET.format(kind=kind))
+    if ns.retouch and kind != "sheet":
+        raise UsageError(RETOUCH_NEEDS_SHEET.format(kind=kind))
     if ns.retouch_model is not None:
         if not ns.retouch:
             raise UsageError(RETOUCH_MODEL_ALONE)
@@ -379,7 +397,7 @@ class _Run:
                     continue
                 what = SHEET_MODEL_TEXT[part]
                 rep.note(
-                    f"downloading {what}, {amount_of(part)} (first --{kind} only) "
+                    f"downloading {what}, {amount_of(part)} (first {C.TOOL_FLAGS[kind]} only) "
                     f"to {tilde(cache.dir)}"
                 )
                 label = f"downloading {what}"
@@ -448,9 +466,12 @@ class _Run:
         else:
             img = imaging.load_image(job.input_path)
             pixels = img.pixels
-            the_scene, note, kind = self.sheet_or_photo(job, name, img)
+            if opts.as_kind == "object":
+                (the_scene, note), kind = self.object_for(job, name, img), "object"
+            else:
+                the_scene, note, kind = self.sheet_or_photo(job, name, img)
 
-        if kind == "sheet":
+        if kind != "photo":
             ignored = [
                 flag
                 for flag, set_ in (
@@ -460,7 +481,7 @@ class _Run:
                 if set_
             ]
             if ignored and opts.format != "ply":
-                note += f" · {' and '.join(ignored)} ignored for sheets"
+                note += f" · {' and '.join(ignored)} ignored for {kind}s"
         if opts.format == "html":
             self.write_page(job, name, the_scene, pixels, kind)
         elif opts.format in C.VIDEO_FORMATS:
@@ -921,20 +942,14 @@ class _Run:
             return None, found.reason
         return found, ""
 
-    def scene_for(
-        self, job: Job, name: str, img: SourceImage, focal: FocalEstimate
-    ) -> tuple[Scene, str]:
-        """Reuse the PLY when its key matches, else predict and save. Refuses a foreign PLY.
+    def reusable(self, job: Job, name: str, key: str) -> tuple[Scene | None, str]:
+        """The saved PLY's scene when its key matches, else None and how to name the new one.
+        Refuses a foreign PLY.
 
         With -f ply and --force the scene is predicted again: it is the output.
         """
-        rep = self.rep
-        focal_text = _focal_text(focal)
-        key = scene.scene_key(img.sha256, focal.f_35mm)
-        existing = scene.read_key(job.ply_path)
-        log.debug("%s: %s, scene key %s", name, focal_text, key[:12])
         renew = self.options.format == "ply" and self.options.force
-
+        existing = scene.read_key(job.ply_path)
         if existing is scene.FOREIGN:
             if not self.options.force:
                 raise JobError(
@@ -942,16 +957,52 @@ class _Run:
                 )
         elif existing == key and not renew:
             try:
-                return scene.load_scene(job.ply_path), "scene reused"
+                return scene.load_scene(job.ply_path), ""
             except Exception:  # noqa: BLE001 - any unreadable PLY is replaced
-                rep.warn(name, f"{job.ply_path.name} unreadable; predicting again")
+                self.rep.warn(name, f"{job.ply_path.name} unreadable; predicting again")
+        return None, "scene replaced" if existing is not None else "new scene"
 
-        what = "scene replaced" if existing is not None else "new scene"
+    def scene_for(
+        self, job: Job, name: str, img: SourceImage, focal: FocalEstimate
+    ) -> tuple[Scene, str]:
+        """Reuse the PLY when its key matches, else predict and save."""
+        rep = self.rep
+        focal_text = _focal_text(focal)
+        key = scene.scene_key(img.sha256, focal.f_35mm)
+        log.debug("%s: %s, scene key %s", name, focal_text, key[:12])
+        reused, what = self.reusable(job, name, key)
+        if reused is not None:
+            return reused, "scene reused"
         predictor = self.get_predictor(name)
         rep.step(name, "predicting scene")
         predicted = predictor.predict(img, focal)
         scene.save_scene(predicted, key, job.ply_path)
         return predicted, f"{what} · {focal_text}"
+
+    def object_for(self, job: Job, name: str, img: SourceImage) -> tuple[Scene, str]:
+        """--as object: the whole object, its scene saved and reused as a photo's is."""
+        rep, key = self.rep, scene.object_key(img.sha256)
+        reused, what = self.reusable(job, name, key)
+        tall = scene.read_height(job.ply_path)  # a page made later keeps the file's height
+        if self.options.format == "ply":
+            tall = self.options.height
+        if reused is not None:
+            return reused, "scene reused"
+        alpha = img.alpha
+        if alpha is None:  # an image with no transparency of its own
+            segmenter: Segmenter = self.get_tool("segment", name)  # type: ignore[assignment]
+            rep.step(name, "removing the background")
+            alpha = segmenter.alpha(img.pixels)
+        model: ObjectModel = self.get_tool("object", name)  # type: ignore[assignment]
+        made = model(
+            img.pixels,
+            alpha,
+            C.FLITO_SEED,
+            lambda done, total: rep.progress(name, "making the object", done, total),
+        )
+        scene.save_scene(made, key, job.ply_path, "object", height=tall)
+        size = f" · {tall:g} m tall" if self.options.format == "ply" else ""
+        return made, f"{what} · object{size}"
 
     def write_page(
         self, job: Job, name: str, the_scene: Scene, pixels: np.ndarray | None, kind: SceneKind
@@ -1023,12 +1074,12 @@ class _Run:
             part.write_bytes(glb.pack(body, ktx2))
 
     def render_video(self, job: Job, name: str, the_scene: Scene, kind: SceneKind) -> None:
-        """Plan the swing (a photo) or the turn (a sheet) from the scene's own camera, then
-        render every frame into ffmpeg."""
+        """Plan the swing (a photo) or the turn (a sheet or an object) from the scene's own
+        camera, then render every frame into ffmpeg."""
         rep = self.rep
         renderer = self.get_renderer()
         renderer.prepare(the_scene)
-        if kind == "sheet":
+        if kind != "photo":
             render_plan = plan.turntable_plan(the_scene, self.options.duration)
         else:
             render_plan, capped = plan.make_plan(
@@ -1116,6 +1167,9 @@ def amount_of(kind: str) -> str:
         "paint_unet": "3.9 GB",
         "paint_vae": "167 MB",
         "paint_dino": "2.3 GB",
+        "object": "4.1 GB",
+        "object_dino": "1.2 GB",
+        "object_voxel": "148 MB",
     }
     return sizes.get(kind, "")
 
@@ -1135,7 +1189,11 @@ def _empty_gpu() -> None:
 def _default_sheet_factory(kind: str, cache: ModelCache | tuple[ModelCache, ...]) -> SheetTool:
     """The real sheet models. The shape and paint models load here, so a damaged file fails
     once."""
-    if isinstance(cache, tuple):  # only repaint loads several files (C.TOOL_MODELS)
+    if kind == "object" and isinstance(cache, tuple):
+        from threedit.flito import FlitoObjectModel
+
+        return FlitoObjectModel(*cache)
+    if isinstance(cache, tuple):  # repaint: the other tool that loads several files
         from threedit.repaint import HunyuanRepainter
 
         repainter = HunyuanRepainter(*cache)
@@ -1423,18 +1481,22 @@ def edit_command(argv: list[str]) -> int:
         return 0
     if ns.model is None:
         raise UsageError(EDIT_WHAT)
+    fmt = "ply" if is_scene(ns.model) else "glb"
+    span = C.OBJECT_HEIGHT_RANGE if fmt == "ply" else C.BODY_HEIGHT_RANGE
     height = None
     if ns.height is not None:
-        height = _range_arg("--height", ns.height, C.BODY_HEIGHT_RANGE, " meters")
+        height = _range_arg("--height", ns.height, span, " meters")
     if ns.output is not None and height is None:
         raise UsageError(EDIT_NOTHING)
     src = ns.model.expanduser()
     # In place writes through a symlink to the file it names, as an editor would.
-    out = src.resolve() if ns.output is None else resolve_outputs([src], ns.output, "glb")[0][0]
+    # The suffix is dropped because a conversion, unlike an edit, refuses .ply to .ply.
+    named = [src.with_suffix("")]
+    out = src.resolve() if ns.output is None else resolve_outputs(named, ns.output, fmt)[0][0]
     try:
         if ns.output is not None and out.exists():
             raise JobError(f"{out} exists; delete it, or name another file")
-        _edit(src, out, height)
+        (_edit_object if fmt == "ply" else _edit)(src, out, height)
     except JobError as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
@@ -1463,6 +1525,27 @@ def _edit(src: Path, out: Path, height: float | None) -> None:
     print(f"✓ {tilde(out)}  {model.height:.2f} m → {height:g} m")
     if warning := _past_game(model.game_height * height / model.height):
         print(f"warning: {warning}", file=sys.stderr)
+
+
+def _edit_object(src: Path, out: Path, height: float | None) -> None:
+    from plyfile import PlyData, PlyParseError
+
+    with src.open("rb"):  # a missing file says so here, not as a file 3dit did not make
+        pass
+    if scene.read_kind(src) != "object":
+        raise JobError(EDIT_NOT_OBJECT.format(name=src.name))
+    was = scene.read_height(src)
+    try:
+        if height is None:
+            print(src)
+            print(f"height     {was:g} m, its lowest point to its highest")
+            print(f"splats     {PlyData.read(str(src))['vertex'].count:,}")
+            return
+        out.parent.mkdir(parents=True, exist_ok=True)
+        scene.resize(src, out, height)
+    except (PlyParseError, ValueError) as err:
+        raise JobError(EDIT_DAMAGED_PLY.format(name=src.name)) from err
+    print(f"✓ {tilde(out)}  {was:g} m → {height:g} m")
 
 
 # --- entry point ---------------------------------------------------------------------------

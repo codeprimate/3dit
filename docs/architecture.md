@@ -20,13 +20,15 @@ How 3dit works, for the developers and agents who maintain it. Start with [the b
 
 3dit is one synchronous Python process. It loops over its inputs and turns each into a **scene** (a cloud of 3D Gaussians), then writes one output from it.
 
-Two pipelines make scenes. A photo goes through one model, Apple's SHARP. A character sheet becomes a mesh, a paint and a skeleton first, and its scene is built from those.
+Three pipelines make scenes. A photo goes through one model, Apple's SHARP. With `--as object`, Apple's FLiTo makes a whole object from one photo of it. A character sheet becomes a mesh, a paint and a skeleton first, and its scene is built from those.
 
 ```mermaid
 flowchart LR
     photo["Photo"] --> sharp["SHARP predicts<br/>the scene"]
     sheet["Character sheet"] --> mesh["Shape a mesh,<br/>paint it, rig it"]
+    object["Photo, --as object"] --> flito["FLiTo makes<br/>the whole object"]
     sharp --> scene(["Scene<br/>3D Gaussians"])
+    flito --> scene
     mesh --> scene
     scene --> html["html<br/>self-contained page"]
     scene --> video["mp4, webm<br/>looping video"]
@@ -87,6 +89,7 @@ flowchart TD
 | `segment.py`, `classify.py` | u2net background mask; CLIP, full-body view or extra |
 | `landmarks.py`, `pose.py` | DWPose face, hand and body marks on the panels; RTMPose keypoints for the rig |
 | `shape.py` | Hunyuan3D-2mv: views to a mesh |
+| `flito.py` | FLiTo: one cut-out photo to a whole object's scene, stood on its base (`upright`) |
 | `upscale.py` | RealESRGAN 4x, for coloring only |
 | `surface.py` | Fits the panels to the mesh, colors surface points, builds the scene |
 | `warp.py`, `hand.py` | Lines up the side panel's face and hands; keeps a drawn hand off the body |
@@ -94,7 +97,7 @@ flowchart TD
 | `unfold.py`, `retouch.py` | `--retouch`: flattens and rewraps the paint; the one paid request |
 | `rig.py` | Skeleton, quality gate and bone weights |
 | `glb.py`, `welds.py`, `basis.py` | The `glb` model; cuts limbs fused to the body; KTX2 textures |
-| `edit.py` | `3dit edit`: reads a finished `glb` model and scales it |
+| `edit.py` | `3dit edit`: reads a finished `glb` model and scales it. An object's `.ply` goes through `scene.resize` |
 | `page.py`, `spz.py`, `viewer/` | The HTML page, its compressed splats and its JavaScript |
 | `encode.py` | Streams frames to ffmpeg |
 
@@ -315,7 +318,7 @@ sequenceDiagram
 
 | File | Written for | Identity |
 |---|---|---|
-| `name.ply` | Every photo; a sheet with `-f ply` | Key in the header: `scene.scene_key`, `scene.sheet_key` |
+| `name.ply` | Every photo and object; a sheet with `-f ply` | Key in the header: `scene.scene_key`, `scene.object_key`, `scene.sheet_key` |
 | `name.mesh.glb` | Every sheet | Key in `asset.extras`: `atlas.mesh_key` |
 | `name.paint.png` | Every sheet | Tag in a PNG text chunk: what painted it |
 | `name.before.paint.png` | `--retouch` | The tag of the paint it started from |
@@ -358,6 +361,7 @@ Raise these in `constants.py` when a change makes saved files stale:
 | `SCENE_FORMAT` | The `.ply` layout changes | Scenes are made again |
 | `MESH_VERSION` | The mesh or its UVs are made another way | Sheets are shaped and painted again |
 | `SHEET_PIPELINE_VERSION` | Sheet coloring changes | Panel paints are made again; repaints only under `--repaint` |
+| `FLITO_VERSION` | `flito.py` makes a different scene from the same image | Objects are made again |
 | `RETOUCH_VERSION` | A new prompt or setting is worth paying for again | Every `--retouch` run is billed again |
 
 A new model also needs a new model id (`MODEL_ID`, `SHAPE_MODEL_ID`, `PAINT_MODEL_ID`), since keys and tags include it.
@@ -425,12 +429,13 @@ stateDiagram-v2
 
 ## Coordinate frames
 
-Most geometry bugs are frame mix-ups. There are four:
+Most geometry bugs are frame mix-ups. There are five:
 
 | Frame | Axes | Used by |
 |---|---|---|
 | **Mesh** | +Y up, front toward +Z, the figure's left toward +X | `shape`, `atlas`, `rig`, `welds`, `unfold`, `repaint` |
 | **Scene** | OpenCV: x right, y down, z forward, camera at the origin | `Scene`, `Placed`, `Rig.joints`, `.ply`, `plan`, `render` |
+| **Object file** | The scene frame in meters, when `--height` is given: a header comment holds it and `load_scene` undoes it | An `--as object` `.ply` |
 | **Viewer** | three.js: y up, looking down −z | `viewer.js` |
 | **Model** | The mesh frame in meters: `--height` tall (1.8 by default), soles at y = 0, pelvis over the origin | `glb` output |
 

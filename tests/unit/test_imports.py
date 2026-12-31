@@ -21,6 +21,7 @@ LIGHT_MODULES = [
     "threedit.upscale",
     "threedit.encode",
     "threedit.edit",
+    "threedit.flito",
 ]
 HEAVY_MODULES = [
     "torch",
@@ -40,6 +41,10 @@ PAINT_MODULES = [
     "threedit.vendor.hy3dpaint_mlx.hunyuanpaintpbr_mlx",
     "threedit.vendor.hy3dpaint_mlx.utils.multiview_utils_mlx",
     "threedit.vendor.hy3dpaint_mlx.DifferentiableRenderer.mesh_render_mlx",
+    "threedit.vendor.lito_mlx.dit_imf",
+    "threedit.vendor.lito_mlx.gaussian_decoder",
+    "threedit.vendor.lito_mlx.spatial_dino",
+    "threedit.vendor.lito_mlx.voxel_decoder",
 ]
 PAINT_FORBIDDEN = ["huggingface_hub", "omegaconf", "cv2", "torch"]
 

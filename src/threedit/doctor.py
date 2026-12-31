@@ -61,7 +61,7 @@ def _torch() -> Check:
 
 
 def _mlx() -> Check:
-    """Only --repaint uses MLX. The version comes from package metadata: no import."""
+    """For --repaint and --as object. The version comes from package metadata: no import."""
     try:
         return Check("mlx", True, f"mlx {metadata.version('mlx')}")
     except metadata.PackageNotFoundError:
@@ -143,7 +143,8 @@ def _sheet_model(kind: str, cache: ModelCache) -> Check:
     entry = cache.status()
     name, what = f"{kind}_model", C.SHEET_MODEL_TEXT.get(kind, f"{kind} model")
     if not entry["present"]:
-        first = "--repaint" if C.MODEL_USES.get(kind) == "repaint" else "character sheet"
+        flags = {"repaint": "--repaint", "objects": "--as object"}
+        first = flags.get(C.MODEL_USES.get(kind, ""), "character sheet")
         detail = f"{what} not downloaded; the first {first} downloads it"
         return Check(name, True, detail, info=True)
     return Check(name, True, f"{what} {entry['name']} ({entry['bytes'] / 1e6:.0f} MB)")

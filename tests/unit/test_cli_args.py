@@ -114,7 +114,7 @@ def test_help_version_models_and_usage_errors_import_no_torch(tmp_path):
     assert out.stdout.strip().endswith("[0, 0, 0, 2] []")
 
 
-def test_height_is_meters_for_a_glb_alone():
+def test_height_is_meters_for_a_glb_or_an_objects_ply():
     """Guards --height silently ignored by a page, or centimeters making a 165 m giant."""
     assert cli.parse_args(["a.png", "-f", "glb"])[0].height == 1.8
     assert cli.parse_args(["a.png", "-f", "glb", "--height", "1.65"])[0].height == 1.65
@@ -123,6 +123,11 @@ def test_height_is_meters_for_a_glb_alone():
     for bad in ("165", "0", "-1", "nan"):
         with pytest.raises(UsageError, match="between 0.1 and 10 meters"):
             cli.parse_args(["a.png", "-f", "glb", f"--height={bad}"])
+    an_object = ["a.png", "--as", "object", "--height", "0.05"]
+    assert cli.parse_args([*an_object, "-f", "ply"])[0].height == 0.05  # a mug is not a body
+    for wrong in (an_object, ["a.png", "-f", "ply", "--height", "2"]):
+        with pytest.raises(UsageError, match="--as object with -f ply"):
+            cli.parse_args(wrong)
 
 
 def test_repaint_is_off_unless_asked_and_refuses_a_forced_photo():
@@ -132,6 +137,15 @@ def test_repaint_is_off_unless_asked_and_refuses_a_forced_photo():
     with pytest.raises(UsageError, match="drop --as photo or --repaint"):
         cli.parse_args(["a.png", "--repaint", "--as", "photo"])
     assert "--repaint" in cli.parse_args(["--help"])[1]
+
+
+def test_an_object_refuses_what_only_a_sheet_can_do():
+    """Guards --as object reaching the sheet-only outputs, or the refusal naming another kind."""
+    assert cli.parse_args(["a.png", "--as", "Object"])[0].as_kind == "object"
+    for extra in (["-f", "glb"], ["--repaint"], ["--retouch"]):
+        with pytest.raises(UsageError, match="drop --as object"):
+            cli.parse_args(["a.png", "--as", "object", *extra])
+    assert "--as object" in cli.parse_args(["--help"])[1]
 
 
 def test_retouch_flags_refuse_what_they_cannot_do():

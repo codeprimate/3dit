@@ -79,6 +79,9 @@ def test_models_listing_and_json_shape(cli):
         f"{C.PAINT_UNET_NAME:<{width}}  {'not downloaded':<14}  for repaint",
         f"{C.PAINT_VAE_NAME:<{width}}  {'not downloaded':<14}  for repaint",
         f"{C.PAINT_DINO_NAME:<{width}}  {'not downloaded':<14}  for repaint",
+        f"{C.FLITO_NAME:<{width}}  {'not downloaded':<14}  for objects",
+        f"{C.FLITO_DINO_NAME:<{width}}  {'not downloaded':<14}  for objects",
+        f"{C.FLITO_VOXEL_NAME:<{width}}  {'not downloaded':<14}  for objects",
     ]
     doc = json.loads(cli.run("models", "--json").out)
     absent = {"present": False, "bytes": 0, "for": "sheets"}
@@ -96,6 +99,9 @@ def test_models_listing_and_json_shape(cli):
             {"name": C.PAINT_UNET_NAME, **absent, "for": "repaint"},
             {"name": C.PAINT_VAE_NAME, **absent, "for": "repaint"},
             {"name": C.PAINT_DINO_NAME, **absent, "for": "repaint"},
+            {"name": C.FLITO_NAME, **absent, "for": "objects"},
+            {"name": C.FLITO_DINO_NAME, **absent, "for": "objects"},
+            {"name": C.FLITO_VOXEL_NAME, **absent, "for": "objects"},
         ],
     }
     cli.cache.path.unlink()
@@ -197,6 +203,9 @@ def test_cli_d2a_real_doctor_reports_every_check(cli):
         "paint_unet_model",
         "paint_vae_model",
         "paint_dino_model",
+        "object_model",
+        "object_dino_model",
+        "object_voxel_model",
         "model_dir",
     ]
     sheets = [c for c in json.loads(r.out)["checks"] if c["name"].endswith("_model")]

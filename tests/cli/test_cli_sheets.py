@@ -198,7 +198,7 @@ def test_as_sheet_on_a_photo_fails_with_the_reason(cli):
 
 def test_bad_as_value_is_a_usage_error(cli):
     r = cli.run(cli.image("a.png"), "--as", "comic")
-    assert (r.code, r.err.splitlines()[0]) == (2, "error: --as must be sheet or photo")
+    assert (r.code, r.err.splitlines()[0]) == (2, "error: --as must be sheet, photo or object")
 
 
 def test_sheet_that_classifies_as_too_few_bodies_is_a_photo(cli):

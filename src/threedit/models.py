@@ -71,6 +71,19 @@ def verify_paint_weights(path: Path, parts: tuple[str, ...]) -> None:
         raise ModelError(f"unexpected weights: {sorted(found)}")
 
 
+def verify_torch_zip(path: Path) -> None:
+    """A torch checkpoint: a zip holding a pickle. The digest covers what is in it."""
+    with zipfile.ZipFile(path) as archive:
+        if not any(name.endswith("/data.pkl") for name in archive.namelist()):
+            raise ModelError("not a torch checkpoint")
+
+
+def verify_voxel_weights(path: Path) -> None:
+    """Read the safetensors header only: TRELLIS's sparse-structure decoder."""
+    if "input_layer.weight" not in _safetensors_keys(path):
+        raise ModelError("not the voxel decoder's weights")
+
+
 def verify_clip_weights(path: Path) -> None:
     """Read the safetensors header only: CLIP's image tower and its projection are there."""
     keys = _safetensors_keys(path)
@@ -162,6 +175,13 @@ def registry(dir: Path) -> dict[str, ModelCache]:  # noqa: A002 - the cache's ow
             C.PAINT_DINO_NAME,
             partial(verify_paint_weights, parts=C.PAINT_DINO_PARTS),
             C.PAINT_DINO_SHA256,
+        ),
+        "object": ModelCache(dir, C.FLITO_URL, C.FLITO_NAME, verify_torch_zip, C.FLITO_SHA256),
+        "object_dino": ModelCache(
+            dir, C.FLITO_DINO_URL, C.FLITO_DINO_NAME, verify_torch_zip, C.FLITO_DINO_SHA256
+        ),
+        "object_voxel": ModelCache(
+            dir, C.FLITO_VOXEL_URL, C.FLITO_VOXEL_NAME, verify_voxel_weights, C.FLITO_VOXEL_SHA256
         ),
     }
 

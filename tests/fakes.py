@@ -296,6 +296,22 @@ class FakeRepainter:
         self.released += 1
 
 
+class FakeObjectModel:
+    """A flat wall for any image; `calls` keeps each mask it was given."""
+
+    def __init__(self):
+        self.calls: list[np.ndarray] = []
+
+    def __call__(self, rgb, alpha, seed, on_step=None) -> Scene:
+        self.calls.append(alpha)
+        if on_step is not None:
+            on_step(1, 1)
+        return make_scene(rgb.shape[1], rgb.shape[0])
+
+    def release(self) -> None:
+        pass
+
+
 class FakeRetoucher:
     """An image model that rolls the color channels: every painted color changes, while the
     grey ground, the marks and the outline stay. `error` is raised instead of answering."""
@@ -355,6 +371,7 @@ class Cli:
             "upscale": FakeUpscaler(),
             "pose": FakePose(),
             "repaint": FakeRepainter(),
+            "object": FakeObjectModel(),
         }
         self.sheet_factory_calls: list[str] = []
         self.api = FakeRetoucher()

@@ -34,13 +34,14 @@ _VIEWER_TAG = '<script type="module" src="./viewer.js"></script>'
 def camera(the_scene: Scene, kind: SceneKind = "photo") -> dict[str, float]:
     """The source camera the viewer starts from, and the subject depth it turns around.
 
-    A sheet turns around its figure's center axis; a photo around its near subject.
+    A sheet or an object turns around its center axis; a photo around its near subject.
     """
     from threedit.plan import depth_range, sheet_center_depth
 
     meta = the_scene[1]
     w, h = meta.resolution_px
-    d_focus = sheet_center_depth(the_scene) if kind == "sheet" else depth_range(the_scene)[1]
+    whole = kind != "photo"
+    d_focus = sheet_center_depth(the_scene) if whole else depth_range(the_scene)[1]
     return {
         "fov_deg": math.degrees(2 * math.atan(h / (2 * meta.focal_length_px))),
         "aspect": w / h,
@@ -49,7 +50,7 @@ def camera(the_scene: Scene, kind: SceneKind = "photo") -> dict[str, float]:
 
 
 def limits(kind: SceneKind = "photo") -> dict[str, float]:
-    if kind == "sheet":
+    if kind != "photo":
         yaw, pitch, zoom = C.SHEET_VIEW_YAW_DEG, C.SHEET_VIEW_PITCH_DEG, C.SHEET_VIEW_ZOOM_RANGE
         pan = C.SHEET_VIEW_PAN
     else:

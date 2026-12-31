@@ -216,7 +216,7 @@ Start with `3dit doctor`. It checks your Mac and tells you how to fix what's mis
 
 **Privacy.** Your pictures stay on your Mac unless you use `--retouch`. An HTML page does include the original picture, without its location data, so anyone you send it to can see it.
 
-**Disk space.** Models take 2.8 GB for photos, 7.4 GB more for character sheets and 6.4 GB more for `--repaint`. `3dit models` lists them, and `3dit models clear --yes` deletes them.
+**Disk space.** Models take 2.8 GB for photos, 7.4 GB more for character sheets 6.4 GB more for `--repaint` and 5.4 GB more for `--as object`. `3dit models` lists them, and `3dit models clear --yes` deletes them.
 
 **Uninstall.** Delete the models as above, then run `uv tool uninstall 3dit`.
 
@@ -224,7 +224,7 @@ Start with `3dit doctor`. It checks your Mac and tells you how to fix what's mis
 
 ```
 3dit [options] IMAGE...
-3dit edit MODEL.glb [--height METERS] [-o PATH]
+3dit edit MODEL [--height METERS] [-o PATH]
 ```
 
 Give it many pictures at once if you like: `3dit *.jpg -f mp4 -o videos/`.
@@ -238,8 +238,9 @@ Give it many pictures at once if you like: `3dit *.jpg -f mp4 -o videos/`.
 | `--duration SEC` | Video length, 2 to 30. Default 6 |
 | `--focal MM` | Photos: the lens's 35 mm-equivalent focal length. Default: read from the photo, else 50 |
 | `--as sheet`, `--as photo` | Skip the automatic detection |
+| `--as object` | Experimental: make the whole object in a picture, back included. One object on a plain background works best. A picture taken from above still gives an object standing upright. Small faces come out rough |
 | `--size SIZE` | The [model's](#use-it-in-blender-or-a-game) level of detail, for `-f glb` |
-| `--height METERS` | How tall the [model](#use-it-in-blender-or-a-game) is, 0.1 to 10, for `-f glb`. Default 1.8 |
+| `--height METERS` | How tall the result is. Default 1.8. For `-f glb`, the [model](#use-it-in-blender-or-a-game), 0.1 to 10. For `--as object -f ply`, the object, 0.01 to 100. `3dit edit mug.ply --height 0.1` resizes a finished one |
 | `--repaint`, `--retouch` | [Clean up a character's colors](#clean-up-the-colors) |
 | `--retouch-model ID` | Use another OpenRouter model for `--retouch` |
 | `--verbose` | Show detailed logs and errors |
@@ -265,8 +266,10 @@ uv run 3dit ...  # run your copy
 | Apple SHARP (photos) | Research only: no commercial use or redistribution |
 | Tencent Hunyuan3D-2mv (character sheets) | [Tencent Hunyuan 3D 2.0 Community License](src/threedit/vendor/hy3dgen_shapegen/LICENSE). Not licensed in the EU, the UK or South Korea |
 | Tencent Hunyuan3D-Paint 2.1 (`--repaint`) | [Tencent Hunyuan 3D 2.1 Community License](src/threedit/vendor/hy3dpaint_mlx/LICENSE). Not licensed in the EU, the UK or South Korea |
+| Apple FLiTo (`--as object`) | [Apple's model license](src/threedit/vendor/lito_mlx/LICENSE_MODEL). Research only |
+| Microsoft TRELLIS voxel decoder (`--as object`) | MIT |
 | OpenAI CLIP ViT-L/14 | MIT |
-| u2net, RTMPose-x | Apache 2.0 |
+| u2net, RTMPose-x, DINOv2 | Apache 2.0 |
 | three.js, Spark | [MIT](src/threedit/viewer/vendor/README.md) |
 | CMU motion capture clips | [Free for any use](src/threedit/viewer/motions/README.md) |
 

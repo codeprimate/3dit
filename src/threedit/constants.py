@@ -250,7 +250,7 @@ SHEET_EDGE_RAMP = 0.015  # of the figure's height: trust in a view fades in from
 SHEET_DISC_RADIUS = 0.9  # x sample spacing
 SHEET_DISC_THICKNESS = 0.12
 SHEET_OPACITY = 0.98
-SHEET_KIND_COMMENT = "threedit-scene-kind"
+SHEET_KIND_COMMENT = "threedit-scene-kind"  # sheet or object; a photo has none
 # The landmark warp (warp.py). Fractions are of the figure's height in the panel.
 SHEET_LANDMARK_MIN_SCORE = 0.3  # a landmark the model scores lower is not used
 SHEET_WARP_EAR = False  # ear pairs: on the test sheets they dragged hair over the ear
@@ -344,6 +344,9 @@ SHEET_MODEL_TEXT = {
     "paint_unet": "paint model",
     "paint_vae": "paint decoder",
     "paint_dino": "paint reference encoder",
+    "object": "object model",
+    "object_dino": "object image encoder",
+    "object_voxel": "object voxel decoder",
 }
 MODEL_USES = {
     "sharp": "photos",
@@ -357,6 +360,9 @@ MODEL_USES = {
     "paint_unet": "repaint",
     "paint_vae": "repaint",
     "paint_dino": "repaint",
+    "object": "objects",
+    "object_dino": "objects",
+    "object_voxel": "objects",
 }
 SAFETENSORS_HEADER_MAX_BYTES = 100 << 20  # the format's own limit
 CACHE_APP_DIR = "3dit"
@@ -369,6 +375,7 @@ BODY_VERSION = 1  # asset.extras.pusherbotBody
 # a hat may rise above it.
 BODY_HEIGHT_DEFAULT = 1.8
 BODY_HEIGHT_RANGE = (0.1, 10.0)  # a small creature to a giant
+OBJECT_HEIGHT_RANGE = (0.01, 100.0)  # an --as object .ply, in meters: a ring to a tower
 # What Pusherbot loads, by its own measure: it takes the sole to be this far below the lower toe.
 BODY_GAME_HEIGHT_RANGE = (1.5, 2.1)
 BODY_GAME_TOE_ABOVE_SOLE = 0.04
@@ -498,6 +505,7 @@ BODY_WELD_ROUNDS = 2  # cut, solve the weights again, cut what still stretches
 # Scene file
 SCENE_FORMAT = 1
 SCENE_KEY_COMMENT = "threedit-scene-key"
+SCENE_HEIGHT_COMMENT = "threedit-height"  # meters; only in an object's file saved to scale
 RIG_COMMENT = "threedit-rig"  # header comment: the rig format version
 RIG_FORMAT = 1
 RIG_HIDE_COMMENT = "threedit-rig-hide"  # the motions a rig's page leaves out, space-separated
@@ -540,7 +548,11 @@ PAINT_DINO_URL = f"https://huggingface.co/{PAINT_REPO_REVISION}/paint_dino.safet
 PAINT_DINO_SHA256 = "8f5c88f40ce1818052a8041de14a9f1384f03fc07526d92d2b79e4b77d5e5486"
 PAINT_DINO_PARTS = ("blocks", "cls_token", "norm", "patch_embed", "pos_embed")
 # A tool that loads several registry models, in the order its factory takes their caches.
-TOOL_MODELS = {"repaint": ("paint_unet", "paint_vae", "paint_dino")}
+TOOL_MODELS = {
+    "repaint": ("paint_unet", "paint_vae", "paint_dino"),
+    "object": ("object", "object_dino", "object_voxel"),
+}
+TOOL_FLAGS = {"repaint": "--repaint", "object": "--as object"}  # what loads each
 # The model's own six cameras, in its order: (name, azimuth, elevation, weight in the blend).
 # The weights are upstream's bake weights: the front owns what it sees.
 REPAINT_VIEWS = (
@@ -587,3 +599,52 @@ REPAINT_FACING_POWER = 4.0
 REPAINT_HEAD_NECK_SHARE = 0.5
 REPAINT_HEAD_WEIGHT = 100.0  # a head view's say against a body view's, where both see a point
 REPAINT_HEAD_PREFIX = "head "  # a head view's name: for messages
+
+# --- Objects: FLiTo, one photo to a whole object (apple/FLiTo, MLX) ---
+FLITO_MODEL_ID = "flito-1step-c672b01"
+FLITO_VERSION = 2  # raise when flito.py makes a different scene from the same image
+FLITO_SEED = 12345  # fixed, so an image always gives the same object
+FLITO_URL = (
+    "https://huggingface.co/apple/FLiTo/resolve/"
+    "c672b01568d2541820e26509a7b577bf3607c27d/flito_1step.ckpt"
+)
+FLITO_NAME = "flito_1step.ckpt"
+FLITO_SHA256 = "c60b0d0f33de5add2bd1e2e8c1ce5235b118c73766671aca38c73d9409415492"
+FLITO_DINO_URL = (
+    "https://dl.fbaipublicfiles.com/dinov2/dinov2_vitl14/dinov2_vitl14_reg4_pretrain.pth"
+)
+FLITO_DINO_NAME = "dinov2_vitl14_reg4_pretrain.pth"
+FLITO_DINO_SHA256 = "36e4deffbaef061a2576705b0c36f93621e2ae20bf6274694821b0b492551b51"
+FLITO_VOXEL_URL = (
+    "https://huggingface.co/microsoft/TRELLIS-image-large/resolve/"
+    "25e0d31ffbebe4b5a97464dd851910efc3002d96/ckpts/ss_dec_conv3d_16l8_fp16.safetensors"
+)
+FLITO_VOXEL_NAME = "ss_dec_conv3d_16l8_fp16.safetensors"
+FLITO_VOXEL_SHA256 = "1c76d4a40519aa2d711cc263a8404105231ac26db31d946bed48b84fee79009a"
+
+FLITO_IMAGE_PX = 518  # 37 patches of 14: the image encoder's own grid
+FLITO_FILL = 0.8  # the subject's share of the frame, as the model was trained
+FLITO_CROP_ALPHA = 0.8  # a pixel this opaque counts toward the subject's box
+FLITO_LATENTS = (8192, 32)  # tokens, channels
+FLITO_LATENT_MEAN = 0.0661  # the checkpoint's own latent normalization
+FLITO_LATENT_STD = 1.6464
+FLITO_GRID = 64  # occupancy voxels on a side of the cube -1..1
+FLITO_PER_VOXEL = 64  # Gaussians per occupied voxel
+FLITO_CELL = 0.25  # attention window, in cube units
+FLITO_CELLS_PER_CHUNK = 64  # windows attended to at once: bounds the padded buffers
+FLITO_OFFSET = 0.05  # how far a Gaussian may sit from its voxel's center
+FLITO_MAX_SCALE = 0.01
+FLITO_MIN_SCALE = 0.001
+FLITO_OPACITY_BIAS = 0.1
+FLITO_NORMAL_BLUR = 1.5  # voxels: smooths the occupancy that says which way is out
+FLITO_MIN_OPACITY = 0.02  # fainter Gaussians are dropped: they only cost file size
+# Standing an object up: lengths are shares of its radius, angles are degrees.
+FOOTING_OPACITY = 0.5  # fainter Gaussians are haze, not something to stand on
+FOOTING_CELL = 0.015  # points are thinned to one per cell of this size
+FOOTING_REACH = 0.05  # this close to the ground counts as touching it
+FOOTING_PITCH = 60  # the steepest camera looked for; an object is never tipped backward
+FOOTING_ROLL = 12  # the most sideways lean looked for
+FOOTING_STEP = 2
+FOOTING_MIN_BASE = 0.15  # the least base, as a share of the object's footprint
+FOOTING_MIN_TILT = 8  # less is left alone: feet and noise alone read as a few degrees
+FOOTING_NEAR_BEST = 0.95  # stances this close to the best base are averaged with it

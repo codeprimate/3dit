@@ -27,7 +27,7 @@ type Scene = tuple[Gaussians3D, SceneMetaData]
 
 FocalSource = Literal["--focal", "EXIF", "default"]  # shown in the row note
 Format = Literal["html", "mp4", "webm", "ply", "glb"]
-SceneKind = Literal["photo", "sheet"]
+SceneKind = Literal["photo", "sheet", "object"]  # an object is whole, like a sheet, unrigged
 BodySize = Literal["full", "xl", "l", "m", "s"]  # --size: a glb body's budget
 
 
@@ -45,7 +45,7 @@ class Options:
     verbose: bool = False
     as_kind: SceneKind | None = None  # --as: skip detection
     size: BodySize = C.BODY_SIZE_DEFAULT  # --size: a glb body's faces and atlas
-    height: float = C.BODY_HEIGHT_DEFAULT  # --height: a glb body's, meters
+    height: float = C.BODY_HEIGHT_DEFAULT  # --height: a glb body's or an object .ply's, meters
     repaint: bool = False  # --repaint: a sheet colored from generated views, not its panels
     retouch: bool = False  # --retouch: a sheet's paint repaired by a hosted model
     retouch_model: str = C.RETOUCH_MODEL
@@ -113,6 +113,16 @@ class Predictor(Protocol):
     def release(self) -> None:
         """Empty the GPU cache (after an out-of-memory failure too). The model stays loaded."""
         ...
+
+
+class ObjectModel(Protocol):
+    def __call__(
+        self, rgb: np.ndarray, alpha: np.ndarray, seed: int, on_step: StepCallback | None = None
+    ) -> Scene:
+        """The whole object in a uint8 image and its mask, photographed side to the camera."""
+        ...
+
+    def release(self) -> None: ...
 
 
 class Renderer(Protocol):
