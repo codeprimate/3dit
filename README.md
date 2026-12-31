@@ -1,20 +1,24 @@
 # 3dit
 
-Turn one picture into 3D, on your Mac.
+Turn a picture into 3D, on your Mac.
 
-- [Make a character](#make-a-character): a rigged `.glb` for Blender or a game, from a character sheet
-- [Make a prop](#make-a-prop): a `.glb` of an object, from one picture of it
-- [Bring a photo to life](#bring-a-photo-to-life): a scene you can look around in, or a video
+| I want to make | I start with | Time |
+|---|---|---|
+| [A rigged character](#make-a-rigged-character) (`.glb`) | A character sheet | 4 min to preview, 20 min to finish |
+| [An object](#make-an-object) (`.glb`) | One picture of it | 1 min |
+| [A 3D photo](#make-a-3d-photo) (web page or video) | Any photo or artwork | 15 sec |
+
+Times are from an M1 Max. The first run of each also downloads its models.
 
 ## Install
 
-You need a Mac with Apple Silicon and macOS 14 or later. In Terminal, install [uv](https://docs.astral.sh/uv/):
+You need a Mac with Apple Silicon and macOS 14 or later. Install [uv](https://docs.astral.sh/uv/) in Terminal:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-Open a new Terminal window and install 3dit:
+Then, in a new Terminal window:
 
 ```bash
 git clone https://github.com/codeprimate/3dit.git
@@ -22,23 +26,135 @@ uv tool install ./3dit
 cd 3dit/examples
 ```
 
-You're now in a folder of sample pictures. Every numbered step below works there. Each workflow downloads its models the first time you use it, which can take a while.
+That folder has the sample pictures used below, so you can paste the commands as they are.
 
-## Make a character
+## Make a rigged character
 
 ![A character sheet of Abraham Lincoln, and the 3D figure 3dit made from it, turning full circle](docs/demo-sheet.webp)
 
-You start with a drawing of a character from several sides, called a character sheet. You end with a rigged `.glb`: a textured model with a skeleton, ready to animate in Blender or a game.
+Needs 32 GB of memory.
 
-You need 32 GB of memory and about half an hour, mostly waiting. Your first character also downloads 14 GB. Close other heavy apps first.
+### 1. Get a character sheet
 
-### 1. Get a good character sheet
+One character, drawn from the front, side and back. [Make one with AI, and check it](#character-sheets). A good sheet saves you the most time.
 
-This decides how good your model is. The same sheet always gives the same shape, so a better model starts with a better sheet.
+### 2. Preview the shape: 4 minutes, free
+
+```bash
+3dit abe-lincoln-sheet.png
+open abe-lincoln-sheet.html
+```
+
+Drag to turn it. Press `M` to see it move.
+
+- **Ignore the colors.** They usually look bad here. The next step fixes them.
+- **Is the shape good, and does it move?** Go to step 3.
+- **If not,** fix the sheet and preview again. The same sheet always gives the same shape.
+
+### 3. Make the finished model: 20 minutes
+
+```bash
+export OPENROUTER_API_KEY=your-key
+3dit abe-lincoln-sheet.png -f glb --size m --height 1.9 --repaint --retouch
+```
+
+You get `abe-lincoln-sheet.glb`, textured and rigged. It has the shape you previewed.
+
+| Flag | What it does |
+|---|---|
+| `--size m` | 20,000 triangles. [Other sizes](#sizes) |
+| `--height 1.9` | Height in meters, to the top of the head |
+| `--repaint` | Repaints the figure on your Mac, so the colors match from every side |
+| `--retouch` | Optional, and very helpful. Restores the details of your sheet, such as the face and clothes |
+
+**`--retouch` is optional, but it makes a big difference.** It's the only step that isn't done on your Mac: it **uploads your sheet** to OpenRouter, costs about $0.08 and needs [a key](https://openrouter.ai/keys). To skip it, leave out `--retouch` and the `export` line. You still get a finished, rigged model, with softer details. You can add it later without repainting: delete the `.glb` and run the full command.
+
+### Change it later: about a minute, free
+
+The finished colors are saved. Leave out `--repaint` and `--retouch` from now on.
+
+| To change | Run |
+|---|---|
+| The height | `3dit edit abe-lincoln-sheet.glb --height 1.7` |
+| The size | Delete the `.glb`, then `3dit abe-lincoln-sheet.png -f glb --size s --height 1.9` |
+| The colors | See [Fix a character](#fix-a-character) |
+
+## Make an object
+
+![A picture of a toy tugboat, and the 3D model 3dit made from it, turning full circle](docs/demo-object.webp)
+
+### 1. Get a picture
+
+One whole object on a plain background, seen a little from above and to one side.
+
+### 2. Preview it: under a minute
+
+```bash
+3dit toy-tugboat.png --as object
+open toy-tugboat.html
+```
+
+Turn it around and check the back, which 3dit has to guess. If it looks wrong, try another picture. The same picture always gives the same object.
+
+### 3. Make the model: 1 minute
+
+```bash
+3dit toy-tugboat.png --as object -f glb --size m --height 0.3
+```
+
+You get `toy-tugboat.glb`, textured and standing on the ground. It has no skeleton.
+
+| Flag | What it does |
+|---|---|
+| `--as object` | Makes the whole object, back included |
+| `--size m` | 20,000 triangles. Try `s` for small props. [Other sizes](#sizes) |
+| `--height 0.3` | Height in meters, to its highest point |
+
+To change the height later, run `3dit edit toy-tugboat.glb --height 0.5`.
+
+**Many objects at once:**
+
+```bash
+3dit my-pictures/*.png --as object -f glb --size m -o my-models/
+```
+
+Objects are experimental. Faces come out rough, and thin parts can be ragged.
+
+## Make a 3D photo
+
+![An 1865 photograph of Abraham Lincoln, and the 3D scene 3dit made from it, swaying side to side](docs/demo-photo.webp)
+
+### 1. Make the page: 15 seconds
+
+```bash
+3dit abe-lincoln.jpg
+open abe-lincoln.html
+```
+
+Drag to look around. The page is one file that works offline, so you can send it to anyone.
+
+### 2. Make a video: a few seconds
+
+```bash
+3dit abe-lincoln.jpg -f mp4 --angle 8 --duration 8
+```
+
+| Flag | What it does |
+|---|---|
+| `--angle 8` | How far it swings to each side, up to 15 degrees. Wider swings crop the sides more |
+| `--duration 8` | Length in seconds. The video loops |
+
+A clear subject, fairly close, works best.
+
+---
+
+# Reference
+
+## Character sheets
 
 ![The Lincoln sheet, its four views labelled front, side, other side and back](docs/sheet-layout.webp)
 
-No sheet? Give an AI image generator a picture of your character and the prompt below, with the name in the last line changed. [The Lincoln sheet](examples/abe-lincoln-sheet.png) was made this way, with Google's Nano Banana 3.
+**Make one:** give an AI image generator a picture of your character and this prompt, with the name in the last line changed. [The Lincoln sheet](examples/abe-lincoln-sheet.png) was made this way with Google's Nano Banana 3.
 
 <details>
 <summary><b>The prompt that made the Lincoln sheet</b></summary>
@@ -57,165 +173,63 @@ Lighting: neutral, flat, diffuse ambient light from all directions. No shadows, 
 
 </details>
 
-Check your sheet against this list, and generate again until it passes:
+**Check it** before you run 3dit:
 
-- **Front, side, other side, back,** in that order from left to right. The other side is optional.
-- **The same character in every view:** same height, clothes, colors and proportions.
-- **Head to toe,** with nothing cut off and clear space between the views.
-- **Arms held away from the body, legs apart.** Otherwise they can fuse together, and the skeleton may fail.
-- **Empty hands.** Make a sword or a bag separately, as [a prop](#make-a-prop).
-- **Flat lighting on a plain background.** Shadows get painted into the model.
+- **Order:** front, side, other side, back, from left to right. The other side is optional.
+- **Match:** same height, clothes, colors and proportions in every view.
+- **Whole body:** nothing cut off, and clear space between the views.
+- **Pose:** arms away from the body, legs apart. Otherwise they can fuse together.
+- **Hands:** empty. Make a sword or a bag as [an object](#make-an-object).
+- **Light:** flat, on a plain background. Shadows get painted into the model.
 
-People and other two-legged characters with two arms work best. Animals and creatures may not get a skeleton.
+Two-legged characters with two arms work best. Animals and creatures may not get a skeleton.
 
-### 2. Check the shape
+## Fix a character
 
-This quick look takes about 4 minutes. It can save you the 20-minute step.
-
-```bash
-3dit abe-lincoln-sheet.png
-open abe-lincoln-sheet.html
-```
-
-- **Drag to turn the figure.** Look at the face, hands and feet, and check that nothing is fused or missing.
-- **Press `M` to step through poses and a walk.** Watch the shoulders, elbows and knees. If it doesn't move at all, it has no skeleton, and the next step can't make a rigged model.
-- **Ignore the colors.** They usually look bad here. The drawings on a sheet never quite match each other, and that leaves seams and smudges.
-
-Is the shape wrong? Fix the sheet and go back to step 1. Running 3dit again on the same sheet won't change it.
-
-### 3. Finish the colors and make the rigged model
-
-This takes about 20 minutes. Retouching needs [an OpenRouter key](https://openrouter.ai/keys) and costs about $0.08.
-
-```bash
-export OPENROUTER_API_KEY=your-key
-3dit abe-lincoln-sheet.png --repaint --retouch -f glb --height 1.9
-```
-
-Your model is `abe-lincoln-sheet.glb`.
-
-- **`--repaint`** paints the whole figure again on your Mac, so the colors match from every side.
-- **`--retouch`** then brings back the details of your sheet. It **uploads the sheet** to OpenRouter.
-- **`--height`** is the height in meters, from the soles to the top of the head.
-
-Most characters need both color steps for full quality. For a private character, leave out `--retouch` and accept softer details.
-
-To look at the finished colors, delete the old page and make it again. The colors are saved, so this is quick and free:
-
-```bash
-rm abe-lincoln-sheet.html
-3dit abe-lincoln-sheet.png
-open abe-lincoln-sheet.html
-```
-
-Still see a flaw? Paint over it in `abe-lincoln-sheet.paint.png` with any image editor. Then delete the `.glb` and make it again without the two color options.
-
-### 4. Use it in Blender or your game
-
-In Blender, choose **File → Import → glTF 2.0**. The character stands on the ground in the pose from your sheet.
-
-- **The skeleton has 22 joints:** spine, neck, head, arms and legs, down to the hands and toes. There are no finger or face bones.
-- **No animations are included.** The poses and walk on the page are only a preview. Animations made for another skeleton need retargeting.
-
-**Need another height?** This takes a second:
-
-```bash
-3dit edit abe-lincoln-sheet.glb --height 1.7
-```
-
-**Need fewer triangles?** Delete the `.glb` and make it again with `--size`. The colors are kept.
-
-```bash
-3dit abe-lincoln-sheet.png -f glb --height 1.9 --size m
-```
-
-| `--size` | Triangles | Good for |
-|---|---|---|
-| `s` | 8,000 | Crowds and phones |
-| `m` | 20,000 | Most game characters |
-| `l` | 40,000 | Main characters. This is the default |
-| `xl`, `full` | 100,000, up to 500,000 | Renders and close-ups |
-
-### When a character goes wrong
+**The preview is wrong**
 
 | Problem | Fix |
 |---|---|
-| It came out as a flat scene, not a figure | 3dit didn't see a sheet. Check the layout in step 1, then add `--as sheet` |
+| Parts are fused, missing or misshapen | Improve the sheet and preview again |
+| It never moves, or `not rigged` | Improve the sheet: arms and legs further apart, nothing hiding the joints |
+| It's a flat scene, not a figure | Check the sheet against the list above, then add `--as sheet` |
 | `found 2 full-body views` | A view is missing, cut off or touching another. Fix the sheet |
-| `not rigged` | 3dit couldn't place the skeleton. Use a sheet with the arms and legs further apart and nothing hiding the joints |
-| Arms stuck to the body, or legs joined | The same: more space between them on the sheet |
-| Seams, smudges or doubled details | Run step 3 with both `--repaint` and `--retouch` |
-| `not enough memory to repaint` | Close other apps and run it again. The shape is kept |
 
-**Keep your `.paint.png` and `.mesh.glb` files.** They hold the finished colors and shape. `--force`, or any change to the sheet image, starts over: 3dit replaces them, and `--retouch` costs money again.
+**The finished colors are wrong.** Delete the `.glb`, then:
 
-## Make a prop
+| Problem | Fix |
+|---|---|
+| One small spot | Paint over it in `name.paint.png` with any image editor. Make the model again without `--repaint` and `--retouch` |
+| Poor details | Delete `name.paint.png`. Make the model again with `--repaint --retouch`. Only the retouch is redone, for another $0.08 |
+| Poor colors all over | Also delete `name.before.paint.png`. Both steps are redone, and the result differs each time |
+| `not enough memory to repaint` | Close other apps and run it again |
 
-![A picture of a toy tugboat, and the 3D model 3dit made from it, turning full circle](docs/demo-object.webp)
+**Don't lose finished work.** `name.mesh.glb` and `name.paint.png` hold the shape and the colors. Changing the sheet or adding `--force` replaces both, and you wait and pay again.
 
-**1. Start with a picture of one object** on a plain background, like `toy-tugboat.png`.
+## Sizes
 
-**2. Make the model.** `--height` is its real height in meters.
+| `--size` | Triangles | Good for |
+|---|---|---|
+| `s` | 8,000 | Small props, crowds, phones |
+| `m` | 20,000 | Most game models |
+| `l` | 40,000 | Main characters. The default |
+| `xl` | 100,000 | Close-ups |
+| `full` | Up to 500,000 | Renders |
 
-```bash
-3dit toy-tugboat.png --as object -f glb --height 0.3
-```
+## Using the models
 
-About a minute later you have `toy-tugboat.glb`, textured and standing on the ground. Import it into Blender or your game.
-
-**3. Resize it** if it looks wrong next to everything else:
-
-```bash
-3dit edit toy-tugboat.glb --height 0.5
-```
-
-**Got a folder of pictures?** Do them all at once:
-
-```bash
-3dit my-pictures/*.png --as object -f glb -o my-models/
-```
-
-3dit invents the sides it can't see. This is experimental: faces come out rough, and thin parts can be ragged. The first run downloads 5.4 GB.
-
-## Bring a photo to life
-
-![An 1865 photograph of Abraham Lincoln, and the 3D scene 3dit made from it, swaying side to side](docs/demo-photo.webp)
-
-**1. Make a scene** from any photo or artwork. This takes about 15 seconds.
-
-```bash
-3dit abe-lincoln.jpg
-open abe-lincoln.html
-```
-
-Drag to look around. The page is one file that works offline, so you can send it to anyone.
-
-**2. Make a video** that sways around the subject and loops:
-
-```bash
-3dit abe-lincoln.jpg -f mp4
-```
-
-For a wider swing, add `--angle 10`. The first run downloads 2.8 GB.
+- **Blender:** File → Import → glTF 2.0.
+- **Skeleton:** 22 joints, from the pelvis to the head, hands and toes. No finger or face bones.
+- **Animations:** none included. Animations made for another skeleton need retargeting.
+- **Games:** run `brew install basis_universal` once, and 3dit adds a texture that uses less graphics memory.
 
 ## Good to know
 
-- **More or less detail:** [`--size`](#4-use-it-in-blender-or-your-game) works for props too.
-- **Doing it again:** 3dit won't replace a finished file. Delete that file and run the command again.
-- **Extra files:** 3dit leaves `.ply`, `.mesh.glb` and `.paint.png` files beside your picture to make the next run faster. Keep a `.paint.png` you paid to retouch.
-- **Privacy:** pictures stay on your Mac unless you use `--retouch`. A page contains your original picture, so whoever gets the page gets the picture.
-- **Disk space:** `3dit models` lists the downloaded models, and `3dit models clear --yes` deletes them.
-
-## If something goes wrong
-
-Run `3dit doctor`. It checks your Mac and says how to fix what's missing.
-
-- **3dit isn't found:** run `uv tool update-shell` and open a new Terminal window.
-- **A photo was taken for a character sheet:** add `--as photo`. For other character problems, see [this table](#when-a-character-goes-wrong).
-- **Out of memory:** close other apps, or use a smaller picture.
-- **Anything else:** add `--verbose` to see the full error.
-
-`3dit --help` lists every option.
+- **Downloads:** 7.4 GB for characters and 6.4 GB more for `--repaint`, 5.4 GB for objects, 2.8 GB for photos. `3dit models` lists them, and `3dit models clear --yes` deletes them.
+- **Doing it again:** 3dit won't replace a finished file. Delete it and run the command again.
+- **Privacy:** pictures stay on your Mac unless you use `--retouch`. A page contains your original picture.
+- **Problems:** run `3dit doctor`. If Terminal can't find `3dit`, run `uv tool update-shell` and open a new window. If you run out of memory, close other apps.
+- **Every option:** `3dit --help`
 
 ## More
 
