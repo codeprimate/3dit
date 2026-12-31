@@ -118,16 +118,54 @@ def _harmonics(d: np.ndarray) -> np.ndarray:
     )
 
 
+def _box(mask: np.ndarray, margin: int) -> tuple[slice, ...]:
+    """The smallest box holding `mask`, and `margin` more on every side."""
+    box = []
+    for axis in range(mask.ndim):
+        others = tuple(a for a in range(mask.ndim) if a != axis)
+        at = np.flatnonzero(mask.any(axis=others))
+        box.append(slice(max(at[0] - margin, 0), at[-1] + 1 + margin))
+    return tuple(box)
+
+
+def hollows(space: np.ndarray, radii: tuple[int, ...]) -> np.ndarray:
+    """The part of the empty `space` that is inside the object. Its first corner is outside.
+
+    FLiTo makes a thin shell with gaps in it. So a hollow is any space that a ball too big
+    for the gaps fits in, but cannot leave. Each hollow shows at some size of ball, so
+    several `radii` are tried. A cup stays open: its mouth is wider than every ball.
+    """
+    from scipy.ndimage import distance_transform_edt, label
+
+    room = np.asarray(distance_transform_edt(space))
+    regions = np.asarray(label(space)[0])
+    hollow = space & (regions != regions[0, 0, 0])
+    for radius in radii:
+        centers = room > radius
+        found = np.asarray(label(centers)[0])
+        shut_in = centers & (found != found[0, 0, 0])
+        if not shut_in.any():
+            continue
+        near = _box(shut_in, 2 * radius)  # the rest of the grid is far from any hollow
+        away, nearest = distance_transform_edt(~centers[near], return_indices=True)  # type: ignore[misc]
+        nearer = found[near][tuple(nearest)] != found[0, 0, 0]
+        filled = np.asarray(label(space[near] & nearer & (away <= radius + 1))[0])
+        # Past a thin wall lies outside space that is near the hollow too, but not joined to it.
+        joined = np.unique(filled[shut_in[near]])
+        hollow[near] |= np.isin(filled, joined[joined > 0])
+    return hollow
+
+
 def outward(centers: np.ndarray) -> np.ndarray:
     """Which way is out of the object at each occupied voxel: down its blurred occupancy.
     Zero where no way is, deep inside."""
-    from scipy.ndimage import binary_fill_holes, gaussian_filter
+    from scipy.ndimage import gaussian_filter
 
     pad = 4  # empty voxels around the cube, so an object at its edge still has an outside
     index = np.round((centers + 1) * C.FLITO_GRID / 2 - 0.5).astype(int) + pad
     shell = np.zeros((C.FLITO_GRID + 2 * pad,) * 3, bool)
     shell[tuple(index.T)] = True
-    grid = binary_fill_holes(shell).astype(np.float32)  # FLiTo fills the surface only
+    grid = (shell | hollows(~shell, C.FLITO_BALL_RADII)).astype(np.float32)
     slope = np.stack(np.gradient(gaussian_filter(grid, C.FLITO_NORMAL_BLUR)), axis=-1)
     n = -slope[tuple(index.T)]
     return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-6)
@@ -207,7 +245,9 @@ def upright(points: np.ndarray) -> np.ndarray:
     downs = np.stack([np.sin(b), np.cos(b) * np.cos(a), np.cos(b) * np.sin(a)], axis=1)
     middle = spots.mean(axis=0)
     bases = np.array([_base(spots, corners, middle, d) for d in downs])
-    best = int(bases.argmax())
+    # A round bottom rests about as well at any lean, and people hold a camera level.
+    scores = bases * (1 - C.FOOTING_ROLL_COST * np.abs(tilts[:, 1]))
+    best = int(scores.argmax())
     if bases[best] < C.FOOTING_MIN_BASE or tilts[best, 0] < C.FOOTING_MIN_TILT:
         return np.eye(3)
     beside = np.abs(tilts - tilts[best]).max(axis=1) <= 2 * C.FOOTING_STEP

@@ -100,6 +100,16 @@ def test_an_object_seen_from_above_is_stood_on_its_base():
             assert np.degrees(np.arccos(np.clip(up[1, 1], -1, 1))) < 3
 
 
+def test_a_round_bottom_is_not_rolled_to_one_side():
+    """Guards a boat listing: its keel rests about as well at any lean, so noise chose one."""
+    rng = np.random.default_rng(3)
+    along, around = rng.uniform(-1, 1, 30_000), rng.uniform(0, np.pi, 30_000)
+    along *= 1 + 0.4 * np.cos(around)  # a longer side has a little more to rest on
+    hull = np.column_stack([0.5 * np.cos(around), 0.5 * np.sin(around), along])
+    turn = flito.upright(_tilted(hull, 20))
+    assert abs(np.degrees(np.arcsin(turn[1, 0]))) < 2
+
+
 def test_an_object_that_stands_or_has_no_base_is_left_alone():
     """Guards a figure tipped a few degrees by its shoes, or a ball given a base."""
     assert (flito.upright(_box((0.5, 1.8, 0.3))) == np.eye(3)).all()
@@ -120,12 +130,15 @@ def test_color_is_averaged_over_the_outside_only():
     assert flito.seen_color(sh, 0 * n) == pytest.approx(0.5, abs=1e-6)
 
 
-def test_outward_points_away_from_a_hollow_object():
-    """Guards colors baked for the inside of the object."""
+@pytest.mark.parametrize("gap", [0.0, 0.08])
+def test_outward_points_away_from_a_hollow_object(gap):
+    """Guards colors baked for the inside of the object: smooth paint comes out rippled.
+    FLiTo's shells have gaps, and one is enough to let the outside in."""
     c = (np.arange(C.FLITO_GRID) + 0.5) * 2 / C.FLITO_GRID - 1
     grid = np.stack(np.meshgrid(c, c, c, indexing="ij"), -1).reshape(-1, 3)
     r = np.linalg.norm(grid, axis=1)
-    shell = grid[(r < 0.99) & (r > 0.93)]  # reaches the cube's own faces
+    hole = (np.hypot(grid[:, 0], grid[:, 1]) < gap) & (grid[:, 2] > 0)
+    shell = grid[(r < 0.99) & (r > 0.93) & ~hole]  # reaches the cube's own faces
     out = (flito.outward(shell) * shell).sum(axis=1) / np.linalg.norm(shell, axis=1)
     assert out.min() > 0.8  # the inner layer too: a hollow object has one outside
 

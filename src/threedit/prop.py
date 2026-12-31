@@ -60,43 +60,14 @@ def field(features: np.ndarray, voxels: np.ndarray) -> Field:
     return Field(distance, (count > 0).reshape(shape), shift, low)
 
 
-def _box(mask: np.ndarray, margin: int) -> tuple[slice, ...]:
-    """The smallest box holding `mask`, and `margin` more on every side."""
-    box = []
-    for axis in range(mask.ndim):
-        others = tuple(a for a in range(mask.ndim) if a != axis)
-        at = np.flatnonzero(mask.any(axis=others))
-        box.append(slice(max(at[0] - margin, 0), at[-1] + 1 + margin))
-    return tuple(box)
-
-
 def seal(distance: np.ndarray, known: np.ndarray) -> np.ndarray:
     """`distance` with every corner settled: a hollow object made solid, the rest outside.
 
-    FLiTo describes a thin shell with gaps in it. Left alone, the hollow gets a second wall
-    just inside the first, as many triangles again. So a hollow is any space that a ball too
-    big for the gaps fits in, but cannot leave. Each hollow shows at some size of ball, so
-    several are tried. A cup stays open: its mouth is wider than every ball.
+    Left alone, the hollow gets a second wall just inside the first, as many triangles again.
     """
-    from scipy.ndimage import distance_transform_edt, label
+    from threedit.flito import hollows
 
-    space = ~(known & (distance < 0))
-    room = np.asarray(distance_transform_edt(space))
-    regions = np.asarray(label(space)[0])
-    hollow = space & (regions != regions[0, 0, 0])
-    for radius in C.PROP_BALL_RADII:
-        centers = room > radius
-        found = np.asarray(label(centers)[0])
-        shut_in = centers & (found != found[0, 0, 0])
-        if not shut_in.any():
-            continue
-        near = _box(shut_in, 2 * radius)  # the rest of the grid is far from any hollow
-        away, nearest = distance_transform_edt(~centers[near], return_indices=True)  # type: ignore[misc]
-        nearer = found[near][tuple(nearest)] != found[0, 0, 0]
-        filled = np.asarray(label(space[near] & nearer & (away <= radius + 1))[0])
-        # Past a thin wall lies outside space that is near the hollow too, but not joined to it.
-        joined = np.unique(filled[shut_in[near]])
-        hollow[near] |= np.isin(filled, joined[joined > 0])
+    hollow = hollows(~(known & (distance < 0)), C.PROP_BALL_RADII)
     out = np.where(known, np.clip(distance, -C.PROP_FAR, C.PROP_FAR), C.PROP_FAR)
     out[hollow] = -C.PROP_FAR
     return out.astype(np.float32)

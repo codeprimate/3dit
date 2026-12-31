@@ -602,7 +602,7 @@ REPAINT_HEAD_PREFIX = "head "  # a head view's name: for messages
 
 # --- Objects: FLiTo, one photo to a whole object (apple/FLiTo, MLX) ---
 FLITO_MODEL_ID = "flito-1step-c672b01"
-FLITO_VERSION = 2  # raise when flito.py makes a different scene from the same image
+FLITO_VERSION = 3  # raise when flito.py makes a different scene from the same image
 FLITO_SEED = 12345  # fixed, so an image always gives the same object
 FLITO_URL = (
     "https://huggingface.co/apple/FLiTo/resolve/"
@@ -636,15 +636,17 @@ FLITO_OFFSET = 0.05  # how far a Gaussian may sit from its voxel's center
 FLITO_MAX_SCALE = 0.01
 FLITO_MIN_SCALE = 0.001
 FLITO_OPACITY_BIAS = 0.1
-FLITO_NORMAL_BLUR = 1.5  # voxels: smooths the occupancy that says which way is out
+FLITO_BALL_RADII = (1, 2, 3)  # voxels: a gap in the shell narrower than the last ball is closed
+FLITO_NORMAL_BLUR = 1  # voxels: smooths the occupancy that says which way is out
 FLITO_MIN_OPACITY = 0.02  # fainter Gaussians are dropped: they only cost file size
 # Standing an object up: lengths are shares of its radius, angles are degrees.
 FOOTING_OPACITY = 0.5  # fainter Gaussians are haze, not something to stand on
 FOOTING_CELL = 0.015  # points are thinned to one per cell of this size
-FOOTING_REACH = 0.05  # this close to the ground counts as touching it
+FOOTING_REACH = 0.08  # this close to the ground counts as touching it: bottoms are uneven
 FOOTING_PITCH = 60  # the steepest camera looked for; an object is never tipped backward
 FOOTING_ROLL = 12  # the most sideways lean looked for
 FOOTING_STEP = 2
+FOOTING_ROLL_COST = 0.04  # the share of its base a stance must gain for each degree of roll
 FOOTING_MIN_BASE = 0.15  # the least base, as a share of the object's footprint
 FOOTING_MIN_TILT = 8  # less is left alone: feet and noise alone read as a few degrees
 FOOTING_NEAR_BEST = 0.95  # stances this close to the best base are averaged with it
