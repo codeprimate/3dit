@@ -26,6 +26,7 @@ from threedit.models import ModelCache, ModelError
 
 if TYPE_CHECKING:
     import mlx.core as mx
+    import trimesh
 
 DAMAGED_MODEL = "object model file is damaged; run 3dit models refresh"
 NO_SUBJECT = "no object found in the image; use one with a plain background"
@@ -281,7 +282,8 @@ def generator_weights(state: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     }
 
 
-def gaussian_weights(state: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+def point_weights(state: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """The Gaussian or the mesh decoder's weights, under the names the MLX layers have."""
     names = {"0": "norms.0", "1": "mlps.0", "2": "final_layer"}
     out = {}
     for key, value in state.items():
@@ -430,14 +432,33 @@ class FlitoObjectModel:
     ) -> Scene:
         return place(self.splats(cut_out(rgb, alpha), seed, on_step))
 
+    def solid(
+        self, rgb: np.ndarray, alpha: np.ndarray, seed: int, on_step: StepCallback | None = None
+    ) -> tuple[trimesh.Trimesh, Splats]:
+        """The object's surface and its splats, both in FLiTo's frame."""
+        from threedit import prop
+
+        image = cut_out(rgb, alpha)
+        splats, features, voxels = self._run(image, seed, on_step, self._decode_both)
+        return prop.surface(prop.field(features, voxels)), splats
+
     def splats(self, image: np.ndarray, seed: int, on_step: StepCallback | None = None) -> Splats:
+        return self._run(image, seed, on_step, self._decode)
+
+    def _run(
+        self,
+        image: np.ndarray,
+        seed: int,
+        on_step: StepCallback | None,
+        decode: Callable[[dict[str, Any], mx.array, np.ndarray], Any],
+    ) -> Any:
         paths = [cache.ensure() for cache in (self._model, self._dino, self._voxel)]
         state = _read_torch(paths[0])["state_dict"]
         stages: list[Callable[[Any], Any]] = [
             lambda _: self._encode(state, paths[1], image),
             lambda cond: self._generate(state, cond, seed),
             lambda latent: (latent, self._voxels(state, paths[2], latent)),
-            lambda both: self._decode(state, *both),
+            lambda both: decode(state, *both),
         ]
         value: Any = None
         for i, stage in enumerate(stages):
@@ -503,7 +524,7 @@ class FlitoObjectModel:
     def _decode(self, state: dict[str, Any], latent: mx.array, centers: np.ndarray) -> Splats:
         import mlx.core as mx
 
-        weights = gaussian_weights(_under(state, "pretrained_tokenizer.gs_decoder."))
+        weights = point_weights(_under(state, "pretrained_tokenizer.gs_decoder."))
         net = _filled(_gaussian_decoder(), weights)
         windows = [cells(centers, 0.0), cells(centers, C.FLITO_CELL / 2)]
         shape, color = net(
@@ -515,6 +536,26 @@ class FlitoObjectModel:
         )
         mx.eval(shape, color)
         return activate(np.array(shape), np.array(color), centers)
+
+    def _decode_both(
+        self, state: dict[str, Any], latent: mx.array, centers: np.ndarray
+    ) -> tuple[Splats, np.ndarray, np.ndarray]:
+        splats = self._decode(state, latent, centers)
+        _free()
+        return splats, *self._features(state, latent, centers)
+
+    def _features(
+        self, state: dict[str, Any], latent: mx.array, centers: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """The mesh decoder's features, and the fine voxels they are at."""
+        from threedit.vendor.lito_mlx.mesh_decoder import MLXMeshDecoder
+
+        weights = point_weights(_under(state, "pretrained_tokenizer.mesh_decoder."))
+        net = _filled(MLXMeshDecoder(), weights)
+        voxels = np.round((centers + 1) * C.FLITO_GRID / 2 - 0.5).astype(np.int32)
+        windows = [cells(centers, 0.0), cells(centers, C.FLITO_CELL / 2)]
+        features, fine = net(latent[0], voxels, C.FLITO_GRID, windows)
+        return np.array(features), fine
 
     def release(self) -> None:
         """Nothing stays loaded between objects."""

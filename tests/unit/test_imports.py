@@ -22,6 +22,7 @@ LIGHT_MODULES = [
     "threedit.encode",
     "threedit.edit",
     "threedit.flito",
+    "threedit.prop",
 ]
 HEAVY_MODULES = [
     "torch",

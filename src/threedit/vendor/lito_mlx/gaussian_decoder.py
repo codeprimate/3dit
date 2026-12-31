@@ -1,4 +1,4 @@
-# Modified by 3dit: imports are package-relative.
+# Modified by 3dit: imports are package-relative; cross attention takes its queries in slices.
 #
 # For licensing see accompanying LICENSE file.
 # Copyright (C) 2026 Apple Inc. All Rights Reserved.
@@ -14,6 +14,8 @@ from mlx import nn
 import mlx.core as mx
 
 from .layers import FinalLayer, FourierEmbed, Mlp, RMSNorm
+
+CROSS_ATTENTION_QUERIES = 2048
 
 # ---------------------------------------------------------------------------
 # Utility helpers for packed <-> batched conversion
@@ -213,9 +215,20 @@ class MLXSPointCrossAttentionLayer(nn.Module):
         # KV boolean mask: True for valid positions -> (b, 1, 1, max_kv)
         kv_mask_sdpa = kv_mask[:, None, None, :]  # (b, 1, 1, max_kv)
 
-        out = mx.fast.scaled_dot_product_attention(
-            q_batched, k_batched, v_batched, scale=self.dim_head**-0.5, mask=kv_mask_sdpa
-        )  # (b, h, max_q, dh)
+        # 3dit: a slice of the queries at a time. MLX holds every weight, (h, max_q, max_kv), of one call
+        parts = []
+        for start in range(0, q_batched.shape[2], CROSS_ATTENTION_QUERIES):
+            parts.append(
+                mx.fast.scaled_dot_product_attention(
+                    q_batched[:, :, start : start + CROSS_ATTENTION_QUERIES],
+                    k_batched,
+                    v_batched,
+                    scale=self.dim_head**-0.5,
+                    mask=kv_mask_sdpa,
+                )
+            )
+            mx.eval(parts[-1])
+        out = mx.concatenate(parts, axis=2)  # (b, h, max_q, dh)
 
         # Transpose back and unpad
         out = mx.transpose(out, axes=(0, 2, 1, 3))  # (b, max_q, h, dh)

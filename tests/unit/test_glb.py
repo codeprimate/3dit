@@ -8,6 +8,7 @@ from body_contract import CONTRACT, accessor, parse
 
 from threedit import constants as C
 from threedit import glb
+from threedit.prop import Prop
 
 
 def _body(vertices, faces):
@@ -23,6 +24,17 @@ def _body(vertices, faces):
         weights=np.full((n, 4), 0.25, np.float32),
         texture=np.zeros((4, 4, 3), np.uint8),
         radii={},
+    )
+
+
+def _prop(vertices, faces):
+    n = len(vertices)
+    return Prop(
+        vertices=np.asarray(vertices, np.float32),
+        normals=np.tile(np.array([0.0, 0.0, 1.0], np.float32), (n, 1)),
+        uv=np.zeros((n, 2), np.float32),
+        faces=np.asarray(faces, np.uint32),
+        texture=np.zeros((4, 4, 3), np.uint8),
     )
 
 
@@ -96,9 +108,12 @@ def test_indices_are_uint16_while_every_vertex_fits():
 
 def test_indices_are_uint32_past_what_uint16_can_name():
     """Guards uint16 indices wrapping around a vertex they cannot hold."""
-    verts = np.zeros((glb.U16_MAX + 2, 3))
-    doc, _binary = parse(glb.pack(_body(verts, np.array([[0, 1, glb.U16_MAX + 1]]))))
-    assert doc["accessors"][_primitive(doc)["indices"]]["componentType"] == glb.UINT
+    verts, face = np.zeros((glb.U16_MAX + 2, 3)), [[0, 1, glb.U16_MAX + 1]]
+    for data in (glb.pack(_body(verts, face)), glb.pack_prop(_prop(verts, face))):
+        doc, binary = parse(data)
+        index = _primitive(doc)["indices"]
+        assert doc["accessors"][index]["componentType"] == glb.UINT
+        assert accessor(doc, binary, index).ravel().tolist() == face[0]
 
 
 def test_packed_attributes_ship_as_floats():

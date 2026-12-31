@@ -157,6 +157,8 @@ Already made `hero.glb`? Change its height without making it again:
 
 This takes about a second and works without the sheet. It changes the file itself. To keep the original, add `-o` and a new file name. `3dit edit hero.glb` alone prints the model's height, triangles and texture. It only edits models that came straight from 3dit, not ones saved again by Blender.
 
+Both commands work the same for the character's splats: use `-f ply` and `hero.ply`. At one `--height`, `hero.ply` and `hero.glb` are the same size. Without it, `hero.ply` is 1.8 m with any hat included.
+
 To change `--size`, delete `hero.glb`, and only it, then make it again. 3dit reuses the shape and colors, so nothing is repainted or paid for again.
 
 Making a game? Run `brew install basis_universal` once, and 3dit adds a compressed texture (KTX2) that uses less graphics memory.
@@ -181,6 +183,18 @@ export OPENROUTER_API_KEY=your-key
 **Paint it yourself.** Edit `hero.paint.png` in any image editor. It holds all the figure's colors, laid out flat. Then run `3dit hero.png`.
 
 3dit keeps the new colors for every page, video and model you make afterwards. For the cleanest figure, use `--repaint --retouch` together.
+
+## Objects
+
+This is experimental. Start with a picture of one object on a plain background:
+
+```bash
+3dit chest.png --as object -f glb --height 0.6
+```
+
+`chest.glb` is a textured model of the whole chest, back included, standing 0.6 m tall and ready to drop into Blender or a game. It has no skeleton. `--size` works as it does for [a character](#use-it-in-blender-or-a-game), and `3dit edit chest.glb --height 1` resizes it later.
+
+Leave out `-f glb --height 0.6` for a page you can turn all the way around. The first object downloads 5.4 GB.
 
 ## The files 3dit makes
 
@@ -231,16 +245,16 @@ Give it many pictures at once if you like: `3dit *.jpg -f mp4 -o videos/`.
 
 | Option | What it does |
 |---|---|
-| `-f FORMAT` | `html` (default), `mp4`, `webm` (a smaller video), `ply` (the scene alone) or `glb` (character sheets only) |
+| `-f FORMAT` | `html` (default), `mp4`, `webm` (a smaller video), `ply` (the scene alone) or `glb` (a model of a character sheet, or of an object with `--as object`) |
 | `-o PATH` | Where to save: a folder, or a file name for a single picture |
 | `--force` | Replace results that already exist |
 | `--angle DEG` | Photos: how far a video swings to each side, 0.5 to 15. Default 6 |
 | `--duration SEC` | Video length, 2 to 30. Default 6 |
 | `--focal MM` | Photos: the lens's 35 mm-equivalent focal length. Default: read from the photo, else 50 |
 | `--as sheet`, `--as photo` | Skip the automatic detection |
-| `--as object` | Experimental: make the whole object in a picture, back included. One object on a plain background works best. A picture taken from above still gives an object standing upright. Small faces come out rough |
+| `--as object` | Experimental: make the whole [object](#objects) in a picture, back included. One object on a plain background works best. A picture taken from above still gives an object standing upright. Small faces come out rough |
 | `--size SIZE` | The [model's](#use-it-in-blender-or-a-game) level of detail, for `-f glb` |
-| `--height METERS` | How tall the result is. Default 1.8. For `-f glb`, the [model](#use-it-in-blender-or-a-game), 0.1 to 10. For `--as object -f ply`, the object, 0.01 to 100. `3dit edit mug.ply --height 0.1` resizes a finished one |
+| `--height METERS` | How tall the result is, for `-f glb` and `-f ply`. Default 1.8. A [character](#use-it-in-blender-or-a-game), 0.1 to 10, is measured to the top of the head. An object, 0.01 to 100, is measured to its highest point. Photos have no height. `3dit edit mug.ply --height 0.1` resizes a finished file |
 | `--repaint`, `--retouch` | [Clean up a character's colors](#clean-up-the-colors) |
 | `--retouch-model ID` | Use another OpenRouter model for `--retouch` |
 | `--verbose` | Show detailed logs and errors |

@@ -1,4 +1,5 @@
 """-f glb: a rigged sheet as one skinned, textured GLB, Pusherbot's body model. Pure.
+`pack_prop` writes the other kind, an unrigged object (prop.py), with the same parts.
 
 Contract: pusherbot-body 1 (tests/fixtures/body-model.contract.json). The mesh frame already
 has +Y up, the front toward +Z and the figure's left toward +X, as the contract wants, so
@@ -28,6 +29,8 @@ from threedit import constants as C
 if TYPE_CHECKING:
     import trimesh
 
+    from threedit.prop import Prop
+
 NAMES = [n for n, _p in C.RIG_JOINTS]
 PARENT = [None if p is None else NAMES.index(p) for _n, p in C.RIG_JOINTS]
 PELVIS, HEAD_END = NAMES.index("pelvis"), NAMES.index("head_end")
@@ -47,6 +50,7 @@ GLB_MAGIC, GLB_VERSION = 0x46546C67, 2
 CHUNK_JSON, CHUNK_BIN = 0x4E4F534A, 0x004E4942
 COMPONENT_BYTES = {UBYTE: 1, USHORT: 2, UINT: 4, FLOAT: 4}
 TYPE_COUNT = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
+BODY_MARKER, PROP_MARKER = "pusherbotBody", "threeditObject"  # asset.extras: which model
 U16_MAX = 65_535  # the largest index a uint16 element holds
 
 
@@ -323,6 +327,59 @@ class _Buffer:
         return len(self.accessors) - 1
 
 
+def _asset(marker: str, version: int) -> dict:
+    """Who made the file, and which of 3dit's models it is."""
+    return {"version": "2.0", "generator": f"3dit {__version__}", "extras": {marker: version}}
+
+
+def _attributes(buf: _Buffer, of: Body | Prop) -> dict[str, int]:
+    """The vertex attributes every model has."""
+    return {
+        "POSITION": buf.accessor(of.vertices, "VEC3", FLOAT, ARRAY_BUFFER, bounds=True),
+        "NORMAL": buf.accessor(of.normals, "VEC3", FLOAT, ARRAY_BUFFER),
+        "TEXCOORD_0": buf.accessor(of.uv, "VEC2", FLOAT, ARRAY_BUFFER),
+    }
+
+
+def _triangles(buf: _Buffer, faces: np.ndarray) -> int:
+    indices, component = _indices(faces.reshape(-1))
+    return buf.accessor(indices, "SCALAR", component, ELEMENT_ARRAY_BUFFER)
+
+
+def _material(buf: _Buffer, name: str, rgb: np.ndarray, ktx2: bytes | None) -> dict:
+    """The document's one material and all that it needs: its texture, sampler and images.
+
+    The texture is a JPEG. With `ktx2` (the same texture, Basis Universal) it also carries
+    that through KHR_texture_basisu, used but not required: a loader that reads KTX2 takes
+    it, and any other glTF viewer falls back to the JPEG."""
+    images = [{"bufferView": buf.view(jpeg(rgb)), "mimeType": "image/jpeg"}]
+    texture: dict = {"sampler": 0, "source": 0}
+    if ktx2 is not None:
+        images.append({"bufferView": buf.view(ktx2), "mimeType": "image/ktx2"})
+        texture["extensions"] = {"KHR_texture_basisu": {"source": 1}}
+    parts: dict = {
+        "materials": [
+            {
+                "name": name,
+                "pbrMetallicRoughness": {
+                    "baseColorTexture": {"index": 0},
+                    "metallicFactor": 0.0,
+                    "roughnessFactor": C.BODY_ROUGHNESS,
+                },
+                "doubleSided": True,  # a generated surface can have small holes
+            }
+        ],
+        "textures": [texture],
+        "samplers": [
+            {"magFilter": LINEAR, "minFilter": LINEAR_MIPMAP_LINEAR, "wrapS": CLAMP, "wrapT": CLAMP}
+        ],
+        "images": images,
+    }
+    if ktx2 is not None:
+        parts["extensionsUsed"] = ["KHR_texture_basisu"]
+    return parts
+
+
 def pack(body: Body, ktx2: bytes | None = None) -> bytes:
     """The GLB: one skinned mesh, one skin of the 22 joints (nodes 0-21, rotation-free),
     one textured material, everything in the binary chunk.
@@ -331,29 +388,17 @@ def pack(body: Body, ktx2: bytes | None = None) -> bytes:
     integer ones, the joint indices, are meant to be read as integers. Packed attributes are
     smaller but some viewers misread them — macOS Preview explodes a skinned mesh whose
     weights are normalized uint8 — so the bytes go instead into the
-    mesh's own budget, where a viewer cannot misread them.
-
-    The texture is a JPEG. With `ktx2` (the same texture, Basis Universal) it also carries
-    that through KHR_texture_basisu, used but not required: a loader that reads KTX2 takes
-    it, and any other glTF viewer falls back to the JPEG."""
+    mesh's own budget, where a viewer cannot misread them."""
     buf = _Buffer()
-    attributes = {
-        "POSITION": buf.accessor(body.vertices, "VEC3", FLOAT, ARRAY_BUFFER, bounds=True),
-        "NORMAL": buf.accessor(body.normals, "VEC3", FLOAT, ARRAY_BUFFER),
-        "TEXCOORD_0": buf.accessor(body.uv, "VEC2", FLOAT, ARRAY_BUFFER),
+    attributes = _attributes(buf, body) | {
         "JOINTS_0": buf.accessor(body.bones, "VEC4", UBYTE, ARRAY_BUFFER),
         "WEIGHTS_0": buf.accessor(body.weights, "VEC4", FLOAT, ARRAY_BUFFER),
     }
-    faces, face_component = _indices(body.faces.reshape(-1))
-    indices = buf.accessor(faces, "SCALAR", face_component, ELEMENT_ARRAY_BUFFER)
+    indices = _triangles(buf, body.faces)
     inverse_bind = np.tile(np.eye(4, dtype=np.float32), (len(NAMES), 1, 1))
     inverse_bind[:, 3, :3] = -body.joints  # column-major: the translation is the 4th column
     ibm = buf.accessor(inverse_bind.reshape(len(NAMES), 16), "MAT4", FLOAT)
-    images = [{"bufferView": buf.view(jpeg(body.texture)), "mimeType": "image/jpeg"}]
-    texture: dict = {"sampler": 0, "source": 0}
-    if ktx2 is not None:
-        images.append({"bufferView": buf.view(ktx2), "mimeType": "image/ktx2"})
-        texture["extensions"] = {"KHR_texture_basisu": {"source": 1}}
+    material = _material(buf, "body", body.texture, ktx2)
 
     nodes = []
     for j, name in enumerate(NAMES):
@@ -367,11 +412,7 @@ def pack(body: Body, ktx2: bytes | None = None) -> bytes:
     nodes.append({"name": "body", "mesh": 0, "skin": 0})
 
     doc = {
-        "asset": {
-            "version": "2.0",
-            "generator": f"3dit {__version__}",
-            "extras": {"pusherbotBody": C.BODY_VERSION},
-        },
+        "asset": _asset(BODY_MARKER, C.BODY_VERSION),
         "scene": 0,
         "scenes": [{"nodes": [PELVIS, len(NAMES)]}],
         "nodes": nodes,
@@ -390,25 +431,27 @@ def pack(body: Body, ktx2: bytes | None = None) -> bytes:
                 "extras": {"pusherbot": body.radii},
             }
         ],
-        "materials": [
-            {
-                "name": "body",
-                "pbrMetallicRoughness": {
-                    "baseColorTexture": {"index": 0},
-                    "metallicFactor": 0.0,
-                    "roughnessFactor": C.BODY_ROUGHNESS,
-                },
-                "doubleSided": True,  # the shape model's surface can have small holes
-            }
-        ],
-        "textures": [texture],
-        "samplers": [
-            {"magFilter": LINEAR, "minFilter": LINEAR_MIPMAP_LINEAR, "wrapS": CLAMP, "wrapT": CLAMP}
-        ],
-        "images": images,
+        **material,
     }
-    if ktx2 is not None:
-        doc["extensionsUsed"] = ["KHR_texture_basisu"]
+    return container(doc, buf)
+
+
+def pack_prop(prop: Prop, ktx2: bytes | None = None) -> bytes:
+    """An object's GLB: one node, one mesh and one textured material, with no skeleton."""
+    buf = _Buffer()
+    primitive = {
+        "attributes": _attributes(buf, prop),
+        "indices": _triangles(buf, prop.faces),
+        "material": 0,
+    }
+    doc = {
+        "asset": _asset(PROP_MARKER, C.PROP_VERSION),
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "object", "mesh": 0}],
+        "meshes": [{"name": "object", "primitives": [primitive]}],
+        **_material(buf, "object", prop.texture, ktx2),
+    }
     return container(doc, buf)
 
 

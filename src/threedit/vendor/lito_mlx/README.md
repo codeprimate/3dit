@@ -13,15 +13,17 @@ The networks of Apple's FLiTo (one photo to a whole object), in upstream's own M
 - `dit_imf.py`: the one-step generator. `dit.py`: the two parts of it that `dit_imf.py` uses.
 - `gaussian_decoder.py`: latent tokens and occupied voxels to Gaussians.
 
-Not copied: the mesh decoder, the weight converters (they need the torch models; `threedit/flito.py` renames the checkpoint's keys itself), the multi-step sampler, training and the demos.
+Not copied: the weight converters (they need the torch models; `threedit/flito.py` renames the checkpoint's keys itself), the multi-step sampler, training and the demos.
 
 ## What changed
 
-Each changed file starts with a `Modified by 3dit` line. Imports are package-relative. `dit.py` lost `DiTBlock` and the diffusion transformer.
+Each changed file starts with a `Modified by 3dit` line. Imports are package-relative. `dit.py` lost `DiTBlock` and the diffusion transformer. In `gaussian_decoder.py`, cross attention takes its queries 2,048 at a time: in one call the mesh decoder needed 17 GB, in slices 4 GB, with the same result.
 
 ## What was written here
 
 `voxel_decoder.py`. Upstream leaves two small networks in torch, and its torch code needs CUDA-only packages. This file ports both. The TRELLIS decoder was checked by hand against TRELLIS's own torch code on 2026-12-31, on one random latent: the largest difference is 0.0005 on logits from -213 to -58.
+
+`mesh_decoder.py`. Upstream's mesh decoder is torch on spconv, also CUDA-only. This port stops at the features. `threedit/prop.py` makes the surface with marching cubes, so FlexiCubes isn't needed. Checked by hand against upstream's torch code, with its sparse convolutions rewritten for the CPU, on 2026-12-31, on a chest's 6.2 million surface distances: the median difference is 0.00006 and the largest 0.008, on values around 0.016. Upstream's 1x1 convolution reads its weight in an odd order, and the port keeps that: the weights were trained with it.
 
 ## Worth knowing
 

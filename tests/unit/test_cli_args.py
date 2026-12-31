@@ -114,9 +114,9 @@ def test_help_version_models_and_usage_errors_import_no_torch(tmp_path):
     assert out.stdout.strip().endswith("[0, 0, 0, 2] []")
 
 
-def test_height_is_meters_for_a_glb_or_an_objects_ply():
+def test_height_is_meters_for_a_glb_or_a_ply():
     """Guards --height silently ignored by a page, or centimeters making a 165 m giant."""
-    assert cli.parse_args(["a.png", "-f", "glb"])[0].height == 1.8
+    assert cli.parse_args(["a.png", "-f", "ply", "--height", "2"])[0].height == 2
     assert cli.parse_args(["a.png", "-f", "glb", "--height", "1.65"])[0].height == 1.65
     with pytest.raises(UsageError, match="--height needs -f glb"):
         cli.parse_args(["a.png", "--height", "1.65"])
@@ -125,9 +125,11 @@ def test_height_is_meters_for_a_glb_or_an_objects_ply():
             cli.parse_args(["a.png", "-f", "glb", f"--height={bad}"])
     an_object = ["a.png", "--as", "object", "--height", "0.05"]
     assert cli.parse_args([*an_object, "-f", "ply"])[0].height == 0.05  # a mug is not a body
-    for wrong in (an_object, ["a.png", "-f", "ply", "--height", "2"]):
-        with pytest.raises(UsageError, match="--as object with -f ply"):
-            cli.parse_args(wrong)
+    assert cli.parse_args([*an_object, "-f", "glb"])[0].height == 0.05
+    with pytest.raises(UsageError, match="-f glb or -f ply"):
+        cli.parse_args(an_object)
+    with pytest.raises(UsageError, match="drop --as photo"):
+        cli.parse_args(["a.png", "--as", "photo", "-f", "ply", "--height", "2"])
 
 
 def test_repaint_is_off_unless_asked_and_refuses_a_forced_photo():
@@ -140,9 +142,9 @@ def test_repaint_is_off_unless_asked_and_refuses_a_forced_photo():
 
 
 def test_an_object_refuses_what_only_a_sheet_can_do():
-    """Guards --as object reaching the sheet-only outputs, or the refusal naming another kind."""
+    """Guards --as object reaching the sheet-only paint steps, or a refusal naming another kind."""
     assert cli.parse_args(["a.png", "--as", "Object"])[0].as_kind == "object"
-    for extra in (["-f", "glb"], ["--repaint"], ["--retouch"]):
+    for extra in (["--repaint"], ["--retouch"]):
         with pytest.raises(UsageError, match="drop --as object"):
             cli.parse_args(["a.png", "--as", "object", *extra])
     assert "--as object" in cli.parse_args(["--help"])[1]

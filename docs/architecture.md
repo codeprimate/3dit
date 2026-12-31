@@ -33,10 +33,11 @@ flowchart LR
     scene --> html["html<br/>self-contained page"]
     scene --> video["mp4, webm<br/>looping video"]
     scene --> ply["ply<br/>the scene itself"]
-    mesh --> glb["glb<br/>rigged model"]
+    mesh --> glb["glb<br/>textured model"]
+    flito -- "its own mesh" --> glb
 ```
 
-The `glb` output reads the mesh, paint and skeleton directly, so only sheets have one.
+The `glb` output needs a mesh, so a photo has none. A sheet's is rigged, from its mesh, paint and skeleton. An object's is unrigged, from a mesh FLiTo makes beside its scene.
 
 ## Modules
 
@@ -61,7 +62,7 @@ flowchart TD
         netA["retouch"]
     end
     subgraph writers["Output formats"]
-        out["page · spz · glb"]
+        out["page · spz · glb · prop"]
     end
 
     cli --> files
@@ -89,15 +90,16 @@ flowchart TD
 | `segment.py`, `classify.py` | u2net background mask; CLIP, full-body view or extra |
 | `landmarks.py`, `pose.py` | DWPose face, hand and body marks on the panels; RTMPose keypoints for the rig |
 | `shape.py` | Hunyuan3D-2mv: views to a mesh |
-| `flito.py` | FLiTo: one cut-out photo to a whole object's scene, stood on its base (`upright`) |
+| `flito.py` | FLiTo: one cut-out photo to a whole object, as a scene or as a mesh and splats (`solid`). `upright` stands it on its base |
+| `prop.py` | An object's `glb`: closes FLiTo's surface, simplifies it and colors it from the splats |
 | `upscale.py` | RealESRGAN 4x, for coloring only |
 | `surface.py` | Fits the panels to the mesh, colors surface points, builds the scene |
 | `warp.py`, `hand.py` | Lines up the side panel's face and hands; keeps a drawn hand off the body |
 | `repaint.py` | `--repaint`: Hunyuan3D-Paint on MLX |
 | `unfold.py`, `retouch.py` | `--retouch`: flattens and rewraps the paint; the one paid request |
 | `rig.py` | Skeleton, quality gate and bone weights |
-| `glb.py`, `welds.py`, `basis.py` | The `glb` model; cuts limbs fused to the body; KTX2 textures |
-| `edit.py` | `3dit edit`: reads a finished `glb` model and scales it. An object's `.ply` goes through `scene.resize` |
+| `glb.py`, `welds.py`, `basis.py` | A sheet's `glb`, and the file format of both kinds; cuts limbs fused to the body; KTX2 textures |
+| `edit.py` | `3dit edit`: reads a finished `glb` model and scales it. A sheet's or an object's `.ply` goes through `scene.resize` |
 | `page.py`, `spz.py`, `viewer/` | The HTML page, its compressed splats and its JavaScript |
 | `encode.py` | Streams frames to ffmpeg |
 
@@ -318,7 +320,7 @@ sequenceDiagram
 
 | File | Written for | Identity |
 |---|---|---|
-| `name.ply` | Every photo and object; a sheet with `-f ply` | Key in the header: `scene.scene_key`, `scene.object_key`, `scene.sheet_key` |
+| `name.ply` | Every photo; an object, unless `-f glb`; a sheet with `-f ply` | Key in the header: `scene.scene_key`, `scene.object_key`, `scene.sheet_key` |
 | `name.mesh.glb` | Every sheet | Key in `asset.extras`: `atlas.mesh_key` |
 | `name.paint.png` | Every sheet | Tag in a PNG text chunk: what painted it |
 | `name.before.paint.png` | `--retouch` | The tag of the paint it started from |
@@ -372,8 +374,9 @@ A new model also needs a new model id (`MODEL_ID`, `SHAPE_MODEL_ID`, `PAINT_MODE
 |---|---|---|
 | `html` | `spz.encode`, `page.build` | One file. The viewer, scene and original image are inlined; it loads nothing remote |
 | `mp4`, `webm` | `plan`, `render`, `encode` | Frames go to ffmpeg through a pipe, never to disk |
-| `ply` | `scene.save_scene` | SHARP's layout. A rigged sheet adds `joint` and `skin` elements |
-| `glb` | `glb.build`, `glb.pack` | Sheets only |
+| `ply` | `scene.save_scene` | SHARP's layout. A rigged sheet adds `joint` and `skin` elements. `--height` [scales it](#coordinate-frames) |
+| `glb`, a sheet | `glb.build`, `glb.pack` | Rigged. Fails when the sheet could not be rigged |
+| `glb`, an object | `prop.build`, `glb.pack_prop` | Unrigged. Runs FLiTo every time and saves nothing else |
 
 ### The page
 
@@ -381,7 +384,7 @@ A new model also needs a new model id (`MODEL_ID`, `SHAPE_MODEL_ID`, `PAINT_MODE
 
 Motions store limb directions rather than joint angles, so one clip fits any figure. `rig.hide` drops the walk for a figure whose legs are hidden.
 
-### The model
+### A character's model
 
 ```mermaid
 flowchart TD
@@ -395,6 +398,10 @@ flowchart TD
 ```
 
 The file follows the `pusherbot-body 1` contract in [body-model.contract.json](../tests/fixtures/body-model.contract.json), and `tests/body_contract.py` checks it. The contract is copied from the game that reads these files, so change the two together. `--height` applies last, after every repaint and retouch, so it is in no key or tag and a new height reuses the saved mesh and paint. Pusherbot loads 1.5–2.1 m, measured from the toe joints (`glb.game_height`), then scales every body to 1.8 m. `3dit edit` scales a finished file the same way and copies its texture's bytes. It reads the layout `glb.pack` writes, so change the two together and keep older files readable. Weights and UVs stay float32: macOS Preview misreads packed weights and draws the figure exploded.
+
+### An object's model
+
+`_Run.write_prop` asks FLiTo for a mesh and splats (`solid`), and `prop.build` stands it up, simplifies it to `--size`, paints its texture from the nearest splats and scales it to `--height`. `glb.pack_prop` writes the file with the same material and texture code as a body. `asset.extras.threeditObject` marks it, never `pusherbotBody`, and `3dit edit` tells the two apart by that. Raise `PROP_VERSION` only when the file's layout changes: `edit` refuses a version it does not know.
 
 ## Models
 
@@ -435,9 +442,9 @@ Most geometry bugs are frame mix-ups. There are five:
 |---|---|---|
 | **Mesh** | +Y up, front toward +Z, the figure's left toward +X | `shape`, `atlas`, `rig`, `welds`, `unfold`, `repaint` |
 | **Scene** | OpenCV: x right, y down, z forward, camera at the origin | `Scene`, `Placed`, `Rig.joints`, `.ply`, `plan`, `render` |
-| **Object file** | The scene frame in meters, when `--height` is given: a header comment holds it and `load_scene` undoes it | An `--as object` `.ply` |
+| **Sized file** | The scene frame in meters, when `--height` is given. The `threedit-scale` header comment holds meters per scene unit | A sheet's or an object's `.ply` |
 | **Viewer** | three.js: y up, looking down −z | `viewer.js` |
-| **Model** | The mesh frame in meters: `--height` tall (1.8 by default), soles at y = 0, pelvis over the origin | `glb` output |
+| **Model** | The mesh frame in meters: `--height` tall (1.8 by default), soles at y = 0, pelvis over the origin. An object is centered over the origin, its lowest point at y = 0 | `glb` output |
 
 ```mermaid
 flowchart LR
@@ -446,6 +453,8 @@ flowchart LR
     scene -- "180° about x" --> viewer["Viewer frame"]
     mesh -- "glb.to_meters" --> model["Model frame"]
 ```
+
+Read a saved `.ply` through `scene.load_scene`, `read_rig` or `read_ply`. They return scene units, so a page or video looks the same whatever `--height` the file has. A rigged sheet is measured from its soles to `head_end`, as the `glb` is. Any other sheet or object is measured from its lowest point to its highest.
 
 Colors have the same trap. Scenes and `colors()` use **linear** RGB. Images, paints and textures are **sRGB**.
 

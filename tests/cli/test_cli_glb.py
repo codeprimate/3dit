@@ -7,8 +7,10 @@ import numpy as np
 import pytest
 from body_contract import accessor, check, image_bytes, image_size, parse
 from fakes import Cli, FakePose
+from plyfile import PlyData
 
 from threedit import constants as C
+from threedit import scene
 
 
 @pytest.fixture
@@ -117,13 +119,13 @@ def test_glb_of_a_photo_fails_before_predicting(cli):
     """Guards a photo spending a SHARP run before -f glb refuses it."""
     r = cli.run(cli.image("a.png"), "-f", "glb")
     assert r.code == 1
-    assert "-f glb needs a character sheet" in r.err
+    assert "-f glb needs a character sheet" in r.err and "add --as object" in r.err
     assert cli.predictor.calls == [] and not (cli.work / "a.glb").exists()
 
 
 @pytest.mark.parametrize(
     ("args", "message"),
-    [(["hero.ply"], "has no mesh"), (["hero.png", "--as", "photo"], "drop --as photo")],
+    [(["hero.ply"], "has no mesh"), (["hero.png", "--as", "photo"], "or use --as object")],
 )
 def test_glb_usage_errors_say_what_to_change(cli, args, message):
     """Guards -f glb on a .ply or with --as photo running a Job that cannot succeed."""
@@ -214,3 +216,34 @@ def test_a_height_pusherbot_rejects_is_written_with_a_warning(cli):
     assert r.code == 0 and "Pusherbot will reject this body" in r.err, r.err
     fails = check((cli.work / "hero.glb").read_bytes())
     assert len(fails) == 1 and "is outside 1.5-2.1 m" in fails[0]
+
+
+def test_a_sheets_ply_and_glb_at_one_height_are_the_same_size(cli):
+    """Guards the two files of one character disagreeing in a game, or a sized .ply whose
+    skin no longer fits its splats when it is read again."""
+    src, ply = cli.image("hero.png", "sheet_basic.png"), cli.work / "hero.ply"
+    assert cli.run(src, "-f", "ply").code == 0
+    assert b"threedit-scale" not in ply.read_bytes()[:2000]
+    ply.unlink()  # both compared below come from the saved mesh, not one fresh from shaping
+    assert cli.run(src, "-f", "ply").code == 0
+    plain, rig = scene.load_scene(ply)[0], scene.read_rig(ply)
+    ply.unlink()
+    for fmt in ("ply", "glb"):
+        r = cli.run(src, "-f", fmt, "--height", "1.65")
+        assert r.code == 0 and "sheet reused" in r.err, r.err
+
+    joint = PlyData.read(str(ply))["joint"]
+    in_ply = np.stack([joint["x"], -joint["y"], -joint["z"]], axis=1)  # y down to y up
+    _points, in_glb, _radii, _texture = _shape_of((cli.work / "hero.glb").read_bytes())
+    assert np.allclose(in_ply - in_ply[0], in_glb - in_glb[0], atol=0.01)
+    assert scene.read_height(ply) == pytest.approx(1.65, abs=1e-5)
+    assert in_glb[5][1] == pytest.approx(1.65, abs=1e-4)
+
+    assert "soles to the top of the head" in cli.run("edit", ply).out
+    for height in ("0.3", "9"):  # over and over: the errors do not add up
+        assert cli.run("edit", ply, "--height", height).code == 0
+    for got, want in zip(scene.load_scene(ply)[0], plain, strict=True):
+        assert np.allclose(got.numpy(), want.numpy(), atol=1e-5)
+    back = scene.read_rig(ply)
+    assert np.allclose(back.joints, rig.joints, atol=1e-5) and back.hide == rig.hide
+    assert np.array_equal(back.bones, rig.bones) and np.array_equal(back.weights, rig.weights)

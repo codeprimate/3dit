@@ -120,5 +120,5 @@ def test_only_3dits_own_models_are_edited(cli):
 )
 def test_usage_errors_say_what_to_change(cli, args, says):
     """Guards an edit that does nothing in silence, or centimeters making a giant."""
-    r = cli.run("edit", *args)
+    r = cli.run("edit", *[cli.work / a if a.endswith(".glb") else a for a in args])
     assert r.code == 2 and says in r.err

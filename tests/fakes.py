@@ -296,11 +296,39 @@ class FakeRepainter:
         self.released += 1
 
 
+OBJECT_SIZE = (0.6, 0.8, 1.0)  # FakeObjectModel's box in FLiTo's frame: deep, wide, tall
+OBJECT_FRONT, OBJECT_REST = (0.9, 0.1, 0.1), (0.1, 0.1, 0.9)  # its photographed side is red
+
+
 class FakeObjectModel:
-    """A flat wall for any image; `calls` keeps each mask it was given."""
+    """A flat wall for any image, or as a solid, a box off the middle of FLiTo's cube.
+    `calls` and `solids` keep each mask they were given."""
 
     def __init__(self):
         self.calls: list[np.ndarray] = []
+        self.solids: list[np.ndarray] = []
+
+    def solid(self, rgb, alpha, seed, on_step=None):
+        import trimesh
+
+        from threedit.flito import Splats
+
+        self.solids.append(alpha)
+        if on_step is not None:
+            on_step(1, 2)
+            on_step(2, 2)
+        box = trimesh.creation.box(OBJECT_SIZE).apply_translation([0.1, -0.1, 0.2])
+        points, face = trimesh.sample.sample_surface(box, 20_000, seed=0)
+        front = box.face_normals[face][:, 0] > 0.5
+        n = len(points)
+        splats = Splats(
+            means=np.asarray(points),
+            scales=np.full((n, 3), 0.01),
+            quats=np.tile([1.0, 0.0, 0.0, 0.0], (n, 1)),
+            colors=np.where(front[:, None], OBJECT_FRONT, OBJECT_REST),
+            opacities=np.full(n, 0.9),
+        )
+        return box, splats
 
     def __call__(self, rgb, alpha, seed, on_step=None) -> Scene:
         self.calls.append(alpha)

@@ -375,7 +375,7 @@ BODY_VERSION = 1  # asset.extras.pusherbotBody
 # a hat may rise above it.
 BODY_HEIGHT_DEFAULT = 1.8
 BODY_HEIGHT_RANGE = (0.1, 10.0)  # a small creature to a giant
-OBJECT_HEIGHT_RANGE = (0.01, 100.0)  # an --as object .ply, in meters: a ring to a tower
+OBJECT_HEIGHT_RANGE = (0.01, 100.0)  # an object's .ply or .glb, in meters: a ring to a tower
 # What Pusherbot loads, by its own measure: it takes the sole to be this far below the lower toe.
 BODY_GAME_HEIGHT_RANGE = (1.5, 2.1)
 BODY_GAME_TOE_ABOVE_SOLE = 0.04
@@ -505,7 +505,7 @@ BODY_WELD_ROUNDS = 2  # cut, solve the weights again, cut what still stretches
 # Scene file
 SCENE_FORMAT = 1
 SCENE_KEY_COMMENT = "threedit-scene-key"
-SCENE_HEIGHT_COMMENT = "threedit-height"  # meters; only in an object's file saved to scale
+SCENE_SCALE_COMMENT = "threedit-scale"  # meters per scene unit; only in a file --height sized
 RIG_COMMENT = "threedit-rig"  # header comment: the rig format version
 RIG_FORMAT = 1
 RIG_HIDE_COMMENT = "threedit-rig-hide"  # the motions a rig's page leaves out, space-separated
@@ -648,3 +648,11 @@ FOOTING_STEP = 2
 FOOTING_MIN_BASE = 0.15  # the least base, as a share of the object's footprint
 FOOTING_MIN_TILT = 8  # less is left alone: feet and noise alone read as a few degrees
 FOOTING_NEAR_BEST = 0.95  # stances this close to the best base are averaged with it
+# --as object -f glb (prop.py). Lengths are fine voxels, but for the color's, in cube units.
+PROP_VERSION = 1  # asset.extras.threeditObject
+PROP_GRID = 256  # fine voxels on a side of the cube -1..1: 4 to an occupancy voxel
+PROP_BALL_RADII = (2, 4, 6, 8, 13)  # a gap narrower than the last ball is closed
+PROP_FAR = 0.05  # distances stop here: about the largest the network gives near a surface
+PROP_FLOOR_SHARE = 0.001  # of the area may lie below the floor: a stray whisker, flattened
+PROP_COLOR_SPLATS = 8  # the nearest splats that color a texel
+PROP_COLOR_REACH = 0.001  # keeps a splat right on the texel from taking it whole

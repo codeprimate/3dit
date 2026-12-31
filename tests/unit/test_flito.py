@@ -133,9 +133,7 @@ def test_outward_points_away_from_a_hollow_object():
 def test_fused_weights_split_and_heads_are_renamed():
     """Guards the checkpoint's packed layers loading into the wrong half or the wrong layer."""
     fused = np.arange(8.0).reshape(4, 2)
-    got = flito.gaussian_weights(
-        {"point_mlp.1.w12.weight": fused, "point_mlp.2.linear.bias": fused}
-    )
+    got = flito.point_weights({"point_mlp.1.w12.weight": fused, "point_mlp.2.linear.bias": fused})
     assert (got["point_mlp.mlps.0.w1.weight"] == fused[:2]).all()
     assert (got["point_mlp.mlps.0.w2.weight"] == fused[2:]).all()
     assert "point_mlp.final_layer.linear.bias" in got

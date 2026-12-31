@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     import trimesh
     from sharp.utils.gaussians import Gaussians3D, SceneMetaData
 
+    from threedit.flito import Splats
     from threedit.surface import Fit
 
 # SHARP's prediction: tensors on the CPU at rest.
@@ -28,7 +29,7 @@ type Scene = tuple[Gaussians3D, SceneMetaData]
 FocalSource = Literal["--focal", "EXIF", "default"]  # shown in the row note
 Format = Literal["html", "mp4", "webm", "ply", "glb"]
 SceneKind = Literal["photo", "sheet", "object"]  # an object is whole, like a sheet, unrigged
-BodySize = Literal["full", "xl", "l", "m", "s"]  # --size: a glb body's budget
+BodySize = Literal["full", "xl", "l", "m", "s"]  # --size: a glb's budget
 
 
 @dataclass(frozen=True)
@@ -44,8 +45,8 @@ class Options:
     force: bool = False
     verbose: bool = False
     as_kind: SceneKind | None = None  # --as: skip detection
-    size: BodySize = C.BODY_SIZE_DEFAULT  # --size: a glb body's faces and atlas
-    height: float = C.BODY_HEIGHT_DEFAULT  # --height: a glb body's or an object .ply's, meters
+    size: BodySize = C.BODY_SIZE_DEFAULT  # --size: a glb's faces and atlas
+    height: float | None = None  # --height: a glb's or a .ply's, meters
     repaint: bool = False  # --repaint: a sheet colored from generated views, not its panels
     retouch: bool = False  # --retouch: a sheet's paint repaired by a hosted model
     retouch_model: str = C.RETOUCH_MODEL
@@ -120,6 +121,13 @@ class ObjectModel(Protocol):
         self, rgb: np.ndarray, alpha: np.ndarray, seed: int, on_step: StepCallback | None = None
     ) -> Scene:
         """The whole object in a uint8 image and its mask, photographed side to the camera."""
+        ...
+
+    def solid(
+        self, rgb: np.ndarray, alpha: np.ndarray, seed: int, on_step: StepCallback | None = None
+    ) -> tuple[trimesh.Trimesh, Splats]:
+        """The same object as a surface and the splats that color it, in FLiTo's frame:
+        Z up, the photographed side toward +X, inside the cube -1..1."""
         ...
 
     def release(self) -> None: ...

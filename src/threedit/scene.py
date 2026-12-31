@@ -7,6 +7,7 @@ keeping the CLI path light.
 from __future__ import annotations
 
 import hashlib
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -29,7 +30,7 @@ FOREIGN = _Foreign()
 
 _KEY_PREFIX = f"comment {C.SCENE_KEY_COMMENT} ".encode()
 _KIND_PREFIX = f"comment {C.SHEET_KIND_COMMENT} ".encode()
-_HEIGHT_PREFIX = f"comment {C.SCENE_HEIGHT_COMMENT} ".encode()
+_SCALE_PREFIX = f"comment {C.SCENE_SCALE_COMMENT} ".encode()
 _RIG_PREFIX = f"comment {C.RIG_COMMENT} ".encode()
 _END_HEADER = b"end_header"
 
@@ -83,11 +84,11 @@ def read_kind(path: Path) -> SceneKind:
 
 def load_scene(path: Path) -> Scene:
     """Load a saved scene (linear colors, CPU). Any failure is the caller's cue to predict again.
-    An object saved to scale comes back SHEET_HEIGHT tall, as every other scene is."""
+    A file sized by --height comes back in scene units, as every other scene is."""
     from sharp.utils.gaussians import load_ply
 
     gaussians, meta = load_ply(path)
-    k = C.SHEET_HEIGHT / read_height(path)
+    k = 1 / _read_scale(path)
     if k != 1:
         gaussians = gaussians._replace(
             mean_vectors=gaussians.mean_vectors * k, singular_values=gaussians.singular_values * k
@@ -95,31 +96,74 @@ def load_scene(path: Path) -> Scene:
     return gaussians, meta
 
 
+def read_ply(path: Path) -> PlyData:
+    """A saved scene's file held in memory, in scene units whatever --height it was saved at."""
+    from plyfile import PlyData
+
+    plydata, scale = PlyData.read(str(path)), _read_scale(path)
+    if scale != 1:
+        _rescale(plydata, scale, 1.0)
+    return plydata
+
+
+def _read_scale(path: Path) -> float:
+    text = _header_comment(path, _SCALE_PREFIX)
+    scale = float(text) if isinstance(text, str) else 1.0
+    if not 0 < scale < math.inf:
+        raise ValueError(f"{path.name}: no scene has a scale of {scale}")
+    return scale
+
+
+def _tall(plydata: PlyData, scale: float) -> float:
+    """How tall a full figure or object is in scene units: its lowest point to its highest,
+    or to the top of the head when it has a skeleton. Hair and hats are left out, as they
+    are from a glb's height, so one --height makes both files the same size."""
+    from threedit.glb import HEAD_END
+
+    if "joint" not in plydata:
+        return C.SHEET_HEIGHT
+    sole = C.SHEET_HEIGHT / 2  # y down, and the figure is centered
+    return sole - float(plydata["joint"]["y"][HEAD_END]) / scale
+
+
 def read_height(path: Path) -> float:
-    """How tall an object is in its file, in meters: --height, or SHEET_HEIGHT without one."""
-    text = _header_comment(path, _HEIGHT_PREFIX)
-    return float(text) if isinstance(text, str) else C.SHEET_HEIGHT
+    """How tall a sheet's or an object's scene is in its file, in meters."""
+    from plyfile import PlyData
+
+    scale = _read_scale(path)
+    if not isinstance(_header_comment(path, _RIG_PREFIX), str):
+        return C.SHEET_HEIGHT * scale  # the header is enough, even when the rest is damaged
+    return _tall(PlyData.read(str(path)), scale) * scale
 
 
-def _resize(plydata: PlyData, factor: float, height: float) -> None:
-    """Scale a scene's file in memory, about its camera, and note its height."""
+def _resize(plydata: PlyData, was: float, height: float) -> None:
+    """Make a scene's file in memory `height` meters tall. `was` is the scale it is in."""
+    _rescale(plydata, was, height / _tall(plydata, was))
+
+
+def _rescale(plydata: PlyData, was: float, scale: float) -> None:
+    """Scale a scene's file in memory, about its camera, and note the new scale."""
     import numpy as np
 
+    factor = scale / was
     vertex = plydata["vertex"]
-    for axis in "xyz":
-        vertex[axis] = vertex[axis] * factor
+    places = [vertex, plydata["joint"]] if "joint" in plydata else [vertex]
+    for element in places:
+        for axis in "xyz":
+            element[axis] = element[axis] * factor
     for i in range(3):
         vertex[f"scale_{i}"] = vertex[f"scale_{i}"] + np.log(factor)  # stored as logarithms
-    others = [c for c in plydata.comments if not c.startswith(C.SCENE_HEIGHT_COMMENT)]
-    plydata.comments = [*others, f"{C.SCENE_HEIGHT_COMMENT} {height:g}"]
+    others = [c for c in plydata.comments if not c.startswith(C.SCENE_SCALE_COMMENT)]
+    plydata.comments = [*others, f"{C.SCENE_SCALE_COMMENT} {scale:.9g}"]
 
 
 def resize(path: Path, out: Path, height: float) -> None:
-    """Write the object scene at `path` to `out`, `height` meters tall. Loads no GPU library."""
+    """Write the sheet or object scene at `path` to `out`, `height` meters tall. Loads no
+    GPU library."""
     from plyfile import PlyData
 
     plydata = PlyData.read(str(path))
-    _resize(plydata, height / read_height(path), height)
+    _resize(plydata, _read_scale(path), height)
     with atomic(out) as part:
         plydata.write(part)
 
@@ -130,17 +174,17 @@ def save_scene(
     path: Path,
     kind: SceneKind = "photo",
     rig: Rig | None = None,
-    height: float = C.SHEET_HEIGHT,
+    height: float | None = None,
 ) -> None:
     """Write the PLY with the key comment via `.part`, then rename. The part never survives.
 
     A sheet or object scene also gets a kind comment; a photo scene's header is as it always was.
-    A rig adds the `joint` and `skin` elements and its format comment. `height` is an
-    object's, in meters: the file holds it that tall, and `load_scene` undoes it.
+    A rig adds the `joint` and `skin` elements and its format comment. `height`, in
+    meters, sizes a sheet's or an object's file; `load_scene` and `read_rig` undo it.
     """
     plydata = to_ply(scene, key, kind, rig)
-    if height != C.SHEET_HEIGHT:
-        _resize(plydata, height / C.SHEET_HEIGHT, height)
+    if height is not None:
+        _resize(plydata, 1.0, height)
     with atomic(path) as part:
         plydata.write(part)
 
@@ -197,6 +241,7 @@ def read_rig(path: Path) -> Rig | None:
     ply = PlyData.read(str(path))
     joint, skin = ply["joint"].data, ply["skin"].data
     joints = np.stack([joint["x"], joint["y"], joint["z"]], axis=1).astype(np.float32)
+    joints /= _read_scale(path)
     k = C.RIG_BONES_PER_SPLAT
     bones = np.stack([skin[f"b{i}"] for i in range(k)], axis=1).astype(np.uint8)
     weights = np.stack([skin[f"w{i}"] for i in range(k)], axis=1).astype(np.uint8)
